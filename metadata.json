@@ -1,0 +1,6 @@
+{
+  "name": "ZENTRIX",
+  "description": "A global technology talent marketplace connecting businesses and individual clients with skilled freelancers to collaborate on projects, showcase portfolios, participate in hackathons, and build innovative solutions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

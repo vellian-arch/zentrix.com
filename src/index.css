@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --blueberry-void: #1c2459;
+  --blueberry-deep: #121940;
+  --indigo-accent: #6757c8;
+  --indigo-hover: #5143ae;
+  --lemon-glitch: #d8f04a;
+  --lemon-glitch-hover: #cbe43c;
+  --atomic-orange: #ff7138;
+  --atomic-orange-hover: #ff8452;
+  --atomic-orange-ink: #b83d0d;
+  --ice-surface: #eaf6ff;
+  --background: #f4f7ff;
+  --foreground: #1c2459;
+  --surface: #ffffff;
+  --muted: #59617f;
+  --line: #dce5f5;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.zentrix-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(28, 36, 89, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(28, 36, 89, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.zentrix-spectrum-bar {
+  background: linear-gradient(90deg, #ff7138 0%, #d8f04a 52%, #6757c8 100%);
+}
+
+.surface-elevated {
+  box-shadow: 0 14px 36px -16px rgba(28, 36, 89, 0.16);
+}
+
+::selection {
+  background: var(--lemon-glitch);
+  color: var(--blueberry-void);
+}
+
+:focus-visible {
+  outline: 2px solid var(--atomic-orange);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

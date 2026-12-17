@@ -1,0 +1,5113 @@
+import "dotenv/config";
+import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createServer as createViteServer } from "vite";
+import type {
+  ApplicationStatus,
+  CompanyOrganization,
+  HackathonEvent,
+  HackathonSubmissionEntry,
+  JobListing,
+  PaymentDispute,
+  PaymentProvider,
+  ProjectAgreement,
+  StoreState,
+  UserAccount,
+  UserRole,
+} from "./src/shared/types.ts";
+import {
+  capturePayPalOrder,
+  checkPayoneerPayeeReady,
+  checkStripeConnectAccountReady,
+  constructStripeWebhookEvent,
+  createOrResumePayoneerPayeeOnboarding,
+  createOrResumeStripeExpressOnboarding,
+  createPayoneerCheckoutSession,
+  createPayPalOrder,
+  createStripeCheckoutSession,
+  dispatchPayoneerPayout,
+  dispatchPayPalPayout,
+  dispatchStripeTransfer,
+  getPaymentGatewayStatus,
+  isPayoneerConfigured,
+  isPayPalConfigured,
+  isStripeConfigured,
+  resolveAppBaseUrl,
+  retrievePayoneerCheckoutSession,
+  retrieveStripeCheckoutSession,
+  sanitizeReturnPath,
+  verifyPayoneerWebhookSignature,
+  verifyPayPalWebhookSignature,
+} from "./payments.ts";
+
+const DATA_DIR = path.resolve(process.cwd(), "data");
+const PRIMARY_STORE_FILE = path.join(DATA_DIR, "zentrix-store.json");
+const FALLBACK_STORE_FILE = "/tmp/zentrix-marketplace-store-v2.json";
+const PRIMARY_AUTH_FILE = path.join(DATA_DIR, "zentrix-auth.json");
+const FALLBACK_AUTH_FILE = "/tmp/zentrix-auth-v2.json";
+
+function resolveDataPath(primary: string, fallback: string): string {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+    return primary;
+  } catch {
+    return fallback;
+  }
+}
+
+const STORE_FILE = resolveDataPath(PRIMARY_STORE_FILE, FALLBACK_STORE_FILE);
+const AUTH_FILE = resolveDataPath(PRIMARY_AUTH_FILE, FALLBACK_AUTH_FILE);
+const SESSION_SECRET =
+  process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+
+interface PasswordResetRecord {
+  userId: string;
+  expiresAt: number;
+}
+
+interface AuthSecretsStore {
+  adminCredentialHash?: string;
+  userPasswordHashes: Record<string, string>;
+  tokenVersions: Record<string, number>;
+  passwordResetTokens: Record<string, PasswordResetRecord>;
+}
+
+function loadAuthSecrets(): AuthSecretsStore {
+  try {
+    if (fs.existsSync(AUTH_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) as AuthSecretsStore;
+      return {
+        adminCredentialHash: parsed.adminCredentialHash,
+        userPasswordHashes: parsed.userPasswordHashes ?? {},
+        tokenVersions: parsed.tokenVersions ?? {},
+        passwordResetTokens: parsed.passwordResetTokens ?? {},
+      };
+    }
+  } catch {
+    // Fall back to empty store
+  }
+  return { userPasswordHashes: {}, tokenVersions: {}, passwordResetTokens: {} };
+}
+
+function saveAuthSecrets(secrets: AuthSecretsStore): void {
+  try {
+    fs.writeFileSync(AUTH_FILE, JSON.stringify(secrets, null, 2), "utf8");
+  } catch {
+    // Ignore ephemeral write error
+  }
+}
+
+function getTokenVersion(userId: string, secrets?: AuthSecretsStore): number {
+  const s = secrets ?? loadAuthSecrets();
+  return s.tokenVersions[userId] ?? 1;
+}
+
+function bumpTokenVersion(userId: string): number {
+  const secrets = loadAuthSecrets();
+  const next = (secrets.tokenVersions[userId] ?? 1) + 1;
+  secrets.tokenVersions[userId] = next;
+  saveAuthSecrets(secrets);
+  return next;
+}
+
+function hashSecret(plain: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(plain, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifySecret(plain: string, stored: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  try {
+    const derived = crypto.scryptSync(plain, salt, 64);
+    const expected = Buffer.from(hashHex, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifyEnvPasscode(candidate: string, expected: string): boolean {
+  const a = crypto.createHash("sha256").update(candidate).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function isAdminConfigured(): boolean {
+  if (process.env.ZENTRIX_ADMIN_PASSCODE?.trim()) return true;
+  const secrets = loadAuthSecrets();
+  return Boolean(secrets.adminCredentialHash);
+}
+
+function verifyAdminPasscode(passcode: string): boolean {
+  const envPass = process.env.ZENTRIX_ADMIN_PASSCODE?.trim();
+  if (envPass) {
+    return verifyEnvPasscode(passcode, envPass);
+  }
+  const secrets = loadAuthSecrets();
+  if (secrets.adminCredentialHash) {
+    return verifySecret(passcode, secrets.adminCredentialHash);
+  }
+  return false;
+}
+
+const SHOWCASE_PERSONA_IDS: Record<Exclude<UserRole, "ADMIN">, string> = {
+  FREELANCER: "user_freelancer_1",
+  COMPANY: "user_company_1",
+  INDIVIDUAL_CLIENT: "user_client_1",
+};
+
+interface SessionPayload {
+  uid: string;
+  role: UserRole;
+  tv: number;
+  exp: number;
+}
+
+function issueSessionToken(user: UserAccount, tokenVersion?: number): string {
+  const tv = tokenVersion ?? getTokenVersion(user.id);
+  const payload: SessionPayload = {
+    uid: user.id,
+    role: user.role,
+    tv,
+    exp: Date.now() + 12 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function parseSessionToken(token?: string | null): SessionPayload | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  try {
+    const sigBuf = Buffer.from(sig, "utf8");
+    const expBuf = Buffer.from(expectedSig, "utf8");
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as SessionPayload;
+    if (!payload.uid || !payload.role || typeof payload.exp !== "number") return null;
+    if (payload.exp < Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: express.Request): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || typeof auth !== "string") return null;
+  if (!auth.startsWith("Bearer ")) return null;
+  return auth.slice(7).trim() || null;
+}
+
+function resolveAuthenticatedUser(
+  req: express.Request,
+  state: StoreState
+): UserAccount | null {
+  const token = extractBearerToken(req);
+  const payload = parseSessionToken(token);
+  if (!payload) return null;
+  const user = state.users.find((u) => u.id === payload.uid);
+  if (!user || user.status === "SUSPENDED") return null;
+  if (user.role !== payload.role) return null;
+  const currentTv = getTokenVersion(user.id);
+  if ((payload.tv ?? 1) !== currentTv) return null;
+  return user;
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function createRateLimiter(prefix: string, maxRequests: number, windowMs: number) {
+  return (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const key = `${prefix}:${ip}`;
+    const now = Date.now();
+    if (rateBuckets.size > 4000) {
+      for (const [k, b] of rateBuckets.entries()) {
+        if (b.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    const bucket = rateBuckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (bucket.count >= maxRequests) {
+      const retrySec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader("Retry-After", String(retrySec));
+      res.status(429).json({
+        message: "Too many requests. Please wait a moment and try again.",
+      });
+      return;
+    }
+    bucket.count += 1;
+    next();
+  };
+}
+
+const rateLimitAuth = createRateLimiter("auth", 25, 60_000);
+const rateLimitAdminAuth = createRateLimiter("admin_auth", 10, 60_000);
+const rateLimitMutations = createRateLimiter("mut", 120, 60_000);
+
+function cleanText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLen);
+}
+
+function isValidEmail(raw: string): boolean {
+  return raw.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw);
+}
+
+function isOrgOwner(user: UserAccount, orgId?: string): boolean {
+  return Boolean(user.organizationId && orgId && user.organizationId === orgId);
+}
+
+function isAgreementClientOwner(
+  user: UserAccount,
+  item: { organizationId?: string; clientUserId?: string }
+): boolean {
+  if (user.role === "ADMIN") return true;
+  if (isOrgOwner(user, item.organizationId)) return true;
+  return Boolean(item.clientUserId && item.clientUserId === user.id);
+}
+
+function isSafeHttpUrl(raw?: string | null): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      host === "metadata.google.internal" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host.startsWith("169.254.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("127.") ||
+      host.startsWith("fe80:") ||
+      host.startsWith("fc00:") ||
+      host.startsWith("fd") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function estimateFee(amount: number, provider: PaymentProvider): number {
+  if (provider === "STRIPE") return Math.round(amount * 0.029 + 0.3);
+  if (provider === "PAYONEER") return Math.round(amount * 0.03 + 0.35);
+  return Math.round(amount * 0.034 + 0.49);
+}
+
+function createSeedState(): StoreState {
+  const users: UserAccount[] = [
+    {
+      id: "user_freelancer_1",
+      firstName: "Elena",
+      lastName: "Vance",
+      email: "elena.vance@zentrix.dev",
+      role: "FREELANCER",
+      emailVerified: true,
+      status: "ACTIVE",
+      avatarUrl: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
+    },
+    {
+      id: "user_company_1",
+      firstName: "Marcus",
+      lastName: "Lindqvist",
+      email: "marcus@nordkappsystems.io",
+      role: "COMPANY",
+      emailVerified: true,
+      status: "ACTIVE",
+      organizationId: "org_nordkapp",
+      organizationName: "Nordkapp Systems",
+      avatarUrl: "/src/assets/images/avatar_marcus_lead_1797449893226.jpg",
+    },
+    {
+      id: "user_client_1",
+      firstName: "Priya",
+      lastName: "Nair",
+      email: "priya.nair@verveanalytics.co",
+      role: "INDIVIDUAL_CLIENT",
+      emailVerified: true,
+      status: "ACTIVE",
+      avatarUrl: "/src/assets/images/avatar_priya_founder_1797449894635.jpg",
+    },
+    {
+      id: "user_admin_1",
+      firstName: "Soren",
+      lastName: "Keller",
+      email: "admin@zentrix.dev",
+      role: "ADMIN",
+      emailVerified: true,
+      status: "ACTIVE",
+    },
+  ];
+
+  const companies = [
+    {
+      id: "org_nordkapp",
+      name: "Nordkapp Systems",
+      slug: "nordkapp-systems",
+      industry: "Cloud Infrastructure",
+      size: "50-200 employees",
+      headquarters: "Stockholm, Sweden",
+      website: "https://nordkappsystems.io",
+      verified: true,
+      verificationStatus: "VERIFIED" as const,
+      hiringStatus: "ACTIVELY_HIRING" as const,
+      summary:
+        "Builds deterministic telemetry pipelines and zero-trust observability tooling for European energy and logistics grids.",
+      hiringPreferences: [
+        "Written milestone specs",
+        "Async code reviews",
+        "40/60 escrow agreements",
+      ],
+      preferredArrangement: "REMOTE" as const,
+      typicalBudgetRange: "$4,500 - $14,000",
+      responseTimeHours: 6,
+      openRolesCount: 2,
+      reviews: [
+        {
+          id: "rev_1",
+          reviewerName: "Tomasz Kowalski",
+          reviewerRole: "Principal Rust Engineer",
+          rating: 5.0,
+          projectTitle: "Edge Collector Telemetry Agent",
+          comment:
+            "Specs were unambiguous from day one. Kickoff 40% cleared immediately and final approval took less than 24 hours.",
+          createdAt: "2026-10-18T10:00:00Z",
+        },
+      ],
+    },
+    {
+      id: "org_kestrel",
+      name: "Kestrel Robotics",
+      slug: "kestrel-robotics",
+      industry: "Autonomous Systems & Edge AI",
+      size: "15-50 employees",
+      headquarters: "Zurich, Switzerland",
+      website: "https://kestrelrobotics.ch",
+      verified: true,
+      verificationStatus: "VERIFIED" as const,
+      hiringStatus: "ACTIVELY_HIRING" as const,
+      summary:
+        "Autonomous warehouse inspection drones and real-time computer vision inspection dashboards for industrial sites.",
+      hiringPreferences: [
+        "TypeScript & WebGL telemetry",
+        "Weekly demo check-ins",
+        "Fixed-scope contracts",
+      ],
+      preferredArrangement: "HYBRID" as const,
+      typicalBudgetRange: "$6,000 - $18,000",
+      responseTimeHours: 12,
+      openRolesCount: 2,
+      reviews: [
+        {
+          id: "rev_2",
+          reviewerName: "Nadia Okafor",
+          reviewerRole: "Staff Frontend Architect",
+          rating: 4.9,
+          projectTitle: "Fleet Spatial Flight Viewer",
+          comment:
+            "Great engineering team that respects scope boundaries and gives actionable feedback on every delivery version.",
+          createdAt: "2026-09-29T14:20:00Z",
+        },
+      ],
+    },
+    {
+      id: "org_verve_fin",
+      name: "Verve Ledger Tech",
+      slug: "verve-ledger-tech",
+      industry: "Fintech & Payments",
+      size: "200+ employees",
+      headquarters: "London, United Kingdom",
+      website: "https://verveledger.com",
+      verified: true,
+      verificationStatus: "VERIFIED" as const,
+      hiringStatus: "SELECTIVE" as const,
+      summary:
+        "Automated treasury reconciliation, multi-currency payout rails, and audit-grade compliance reporting for B2B marketplaces.",
+      hiringPreferences: [
+        "SOC2-conscious engineering",
+        "PostgreSQL & NestJS",
+        "Clean test coverage",
+      ],
+      preferredArrangement: "REMOTE" as const,
+      typicalBudgetRange: "$5,000 - $16,000",
+      responseTimeHours: 18,
+      openRolesCount: 1,
+      reviews: [
+        {
+          id: "rev_3",
+          reviewerName: "Daniel Park",
+          reviewerRole: "Backend Security Consultant",
+          rating: 5.0,
+          projectTitle: "Idempotent Webhook Reconciliation",
+          comment:
+            "Clear acceptance criteria, fast test environment provisioning, and transparent milestone payouts.",
+          createdAt: "2026-11-04T09:15:00Z",
+        },
+      ],
+    },
+    {
+      id: "org_solis",
+      name: "Solis BioCompute",
+      slug: "solis-biocompute",
+      industry: "Biotech & Data Platforms",
+      size: "15-50 employees",
+      headquarters: "Boston, United States",
+      website: "https://solisbiocompute.org",
+      verified: false,
+      verificationStatus: "PENDING" as const,
+      hiringStatus: "PROJECT_BASED" as const,
+      summary:
+        "Interactive assay data pipelines and laboratory workflow tools built for wet-lab research teams.",
+      hiringPreferences: [
+        "Python / React visualization",
+        "Accessible UI standards",
+        "Reproducible builds",
+      ],
+      preferredArrangement: "REMOTE" as const,
+      typicalBudgetRange: "$3,500 - $9,500",
+      responseTimeHours: 24,
+      openRolesCount: 1,
+      reviews: [],
+    },
+  ];
+
+  const jobs: JobListing[] = [
+    {
+      id: "job_1",
+      slug: "distributed-telemetry-console-nordkapp",
+      title: "Distributed Telemetry Console & Alert Engine",
+      summary:
+        "Design and build a high-density React + TypeScript observability console with live stream filtering and incident timelines.",
+      description:
+        "Nordkapp Systems needs an experienced frontend systems engineer to build our customer-facing telemetry console. You will implement virtualized log tables, latency percentile charts, rule threshold editors, and keyboard-first search over an existing OpenTelemetry JSON API.",
+      discipline: "Frontend & Product Engineering",
+      employmentType: "CONTRACT",
+      workArrangement: "REMOTE",
+      experienceLevel: "SENIOR",
+      location: "Remote (Europe / Americas overlap)",
+      minimumBudget: 6500,
+      maximumBudget: 8500,
+      currency: "USD",
+      salaryPeriod: "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills: ["TypeScript", "React", "Tailwind CSS", "WebSockets"],
+      ownerType: "COMPANY",
+      organizationId: "org_nordkapp",
+      organizationName: "Nordkapp Systems",
+      organizationVerified: true,
+      deadlineDays: 28,
+      publishedAt: "2026-12-10T09:00:00Z",
+      applicationsCount: 3,
+    },
+    {
+      id: "job_2",
+      slug: "nestjs-payout-ledger-hardening",
+      title: "Multi-Currency Payout Ledger & Webhook Hardening",
+      summary:
+        "Audit and harden idempotent Stripe Connect and PayPal batch payout pipelines with automated reconciliation checks.",
+      description:
+        "We are expanding our automated marketplace payout engine to support multi-currency settlements across 18 countries. Scope includes idempotency key enforcement, dead-letter webhook replay, and deterministic fee ledger reconciliation.",
+      discipline: "Backend & API Architecture",
+      employmentType: "FREELANCE",
+      workArrangement: "REMOTE",
+      experienceLevel: "STAFF",
+      location: "Remote (Global)",
+      minimumBudget: 7200,
+      maximumBudget: 10500,
+      currency: "USD",
+      salaryPeriod: "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills: ["NestJS", "PostgreSQL", "Stripe Connect", "Node.js"],
+      ownerType: "COMPANY",
+      organizationId: "org_nordkapp",
+      organizationName: "Nordkapp Systems",
+      organizationVerified: true,
+      deadlineDays: 21,
+      publishedAt: "2026-12-12T11:30:00Z",
+      applicationsCount: 2,
+    },
+    {
+      id: "job_3",
+      slug: "drone-inspection-webgl-viewer",
+      title: "3D Warehouse Inspection Path & Defect Viewer",
+      summary:
+        "Build a Three.js spatial viewport allowing operators to inspect drone scan paths and annotate structural defects.",
+      description:
+        "Kestrel Robotics captures 3D point-cloud and photo surveys of logistics facilities. We need a clean browser-based inspection workspace with camera bookmarks, measurement overlays, and exportable PDF inspection summaries.",
+      discipline: "3D & Spatial Computing",
+      employmentType: "CONTRACT",
+      workArrangement: "HYBRID",
+      experienceLevel: "SENIOR",
+      location: "Zurich or Remote (EU)",
+      minimumBudget: 8000,
+      maximumBudget: 12000,
+      currency: "USD",
+      salaryPeriod: "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills: ["Three.js", "TypeScript", "WebGL", "React"],
+      ownerType: "COMPANY",
+      organizationId: "org_kestrel",
+      organizationName: "Kestrel Robotics",
+      organizationVerified: true,
+      deadlineDays: 35,
+      publishedAt: "2026-12-08T14:00:00Z",
+      applicationsCount: 4,
+    },
+    {
+      id: "job_4",
+      slug: "treasury-reconciliation-api",
+      title: "Automated Treasury Reconciliation Microservice",
+      summary:
+        "Build a PostgreSQL-backed matching engine comparing settlement statements against internal installment tables.",
+      description:
+        "Verve Ledger Tech is seeking a backend engineer to deliver a standalone settlement matching service with CSV/JSON ingestion, discrepancy flagging, and comprehensive integration test suites.",
+      discipline: "Data & FinTech Systems",
+      employmentType: "FULL_TIME",
+      workArrangement: "REMOTE",
+      experienceLevel: "SENIOR",
+      location: "Remote (UK / EMEA)",
+      minimumBudget: 9000,
+      maximumBudget: 13500,
+      currency: "USD",
+      salaryPeriod: "MONTHLY",
+      status: "PUBLISHED",
+      requiredSkills: ["PostgreSQL", "TypeScript", "Prisma", "Docker"],
+      ownerType: "COMPANY",
+      organizationId: "org_verve_fin",
+      organizationName: "Verve Ledger Tech",
+      organizationVerified: true,
+      deadlineDays: 30,
+      publishedAt: "2026-12-11T08:15:00Z",
+      applicationsCount: 5,
+    },
+    {
+      id: "job_5",
+      slug: "lab-assay-batch-normalizer",
+      title: "Biotech Assay Batch Normalization Workbench",
+      summary:
+        "Create a client-side and API-synced tabular workbench for normalizing multi-plate biological assay spreadsheets.",
+      description:
+        "Solis BioCompute researchers currently normalize 96-well plate exports manually. You will build an interactive normalization grid with calibration curve previews, outlier flags, and clean CSV/JSON export.",
+      discipline: "Scientific & Data Tools",
+      employmentType: "FREELANCE",
+      workArrangement: "REMOTE",
+      experienceLevel: "MID",
+      location: "Remote (US / Canada)",
+      minimumBudget: 4200,
+      maximumBudget: 5800,
+      currency: "USD",
+      salaryPeriod: "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills: ["React", "TypeScript", "D3 / SVG", "Python"],
+      ownerType: "COMPANY",
+      organizationId: "org_solis",
+      organizationName: "Solis BioCompute",
+      organizationVerified: false,
+      deadlineDays: 18,
+      publishedAt: "2026-12-13T15:00:00Z",
+      applicationsCount: 1,
+    },
+    {
+      id: "job_6",
+      slug: "b2b-saas-design-system-audit",
+      title: "B2B Analytics Portal UI Architecture & Component Kit",
+      summary:
+        "Refactor an early-stage SaaS analytics product into a coherent, WCAG-AA compliant design system with responsive layouts.",
+      description:
+        "As an individual founder launching our customer analytics MVP, I need a senior product engineer/designer to establish clean typographic hierarchy, accessible tables, and mobile-responsive dashboards.",
+      discipline: "UI Systems & Design",
+      employmentType: "FREELANCE",
+      workArrangement: "REMOTE",
+      experienceLevel: "SENIOR",
+      location: "Remote (Global)",
+      minimumBudget: 3800,
+      maximumBudget: 4800,
+      currency: "USD",
+      salaryPeriod: "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills: ["Design Systems", "Tailwind CSS", "React", "Accessibility"],
+      ownerType: "INDIVIDUAL_CLIENT",
+      clientUserId: "user_client_1",
+      clientName: "Priya Nair",
+      deadlineDays: 14,
+      publishedAt: "2026-12-14T10:30:00Z",
+      applicationsCount: 2,
+    },
+  ];
+
+  const freelancerProfile = {
+    userId: "user_freelancer_1",
+    headline: "Senior Full-Stack & Distributed Systems Architect",
+    bio: "8+ years designing resilient TypeScript, Node.js, and React platforms for developer tools, fintech ledgers, and real-time telemetry interfaces. Focused on predictable milestone delivery and clean architecture.",
+    location: "Berlin, Germany",
+    hourlyRate: 115,
+    currency: "USD",
+    availability: "AVAILABLE" as const,
+    githubHandle: "elena-vance-dev",
+    websiteUrl: "https://elenavance.dev",
+    identityVerified: true,
+    skills: [
+      { id: "sk_1", name: "TypeScript", proficiency: "EXPERT" as const, yearsExperience: 7, verified: true },
+      { id: "sk_2", name: "React & Next.js", proficiency: "EXPERT" as const, yearsExperience: 7, verified: true },
+      { id: "sk_3", name: "NestJS / Node.js", proficiency: "ADVANCED" as const, yearsExperience: 6, verified: true },
+      { id: "sk_4", name: "PostgreSQL & Prisma", proficiency: "ADVANCED" as const, yearsExperience: 5, verified: false },
+      { id: "sk_5", name: "Stripe Connect", proficiency: "ADVANCED" as const, yearsExperience: 4, verified: true },
+    ],
+    portfolio: [
+      {
+        id: "port_1",
+        title: "PulseGrid Edge Telemetry Console",
+        summary:
+          "Sub-second streaming metrics dashboard handling 18,000 events/sec with virtualized log inspection and deterministic alert replay.",
+        role: "Lead Frontend Architect",
+        discipline: "Observability & Cloud",
+        stack: ["TypeScript", "React 19", "WebSockets", "Tailwind CSS"],
+        repositoryUrl: "https://github.com/zentrix-showcase/pulsegrid-console",
+        liveUrl: "https://pulsegrid.zentrix.dev",
+        metrics: "Reduced p95 triage time by 42% across 14 SRE teams",
+        stars: 342,
+        authorName: "Elena Vance",
+        authorHeadline: "Senior Full-Stack & Distributed Systems Architect",
+        authorAvatar: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
+        featured: true,
+        createdAt: "2026-10-12T10:00:00Z",
+      },
+      {
+        id: "port_2",
+        title: "EscrowFlow Milestone Engine",
+        summary:
+          "Two-party agreement state machine supporting 40/60 split installments, Stripe Connect transfers, and signed delivery artifacts.",
+        role: "Backend & Payments Engineer",
+        discipline: "Fintech & Payments",
+        stack: ["NestJS", "PostgreSQL", "Stripe Connect", "PayPal Payouts"],
+        repositoryUrl: "https://github.com/zentrix-showcase/escrowflow-engine",
+        metrics: "Zero reconciliation drift across 4,200+ settled contracts",
+        stars: 218,
+        authorName: "Elena Vance",
+        authorHeadline: "Senior Full-Stack & Distributed Systems Architect",
+        authorAvatar: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
+        featured: true,
+        createdAt: "2026-08-22T15:30:00Z",
+      },
+      {
+        id: "port_3",
+        title: "Kinetix Mesh Spatial Annotator",
+        summary:
+          "Browser-based 3D inspection suite allowing field engineers to pin defect reports directly onto facility CAD meshes.",
+        role: "Graphics & UI Engineer",
+        discipline: "3D & Spatial Computing",
+        stack: ["Three.js", "TypeScript", "WebGL", "Canvas"],
+        repositoryUrl: "https://github.com/zentrix-showcase/kinetix-spatial",
+        metrics: "60fps rendering on 1.8M-triangle industrial scans",
+        stars: 164,
+        authorName: "Tomasz Kowalski",
+        authorHeadline: "Graphics & Rust Systems Specialist",
+        featured: false,
+        createdAt: "2026-11-01T12:00:00Z",
+      },
+      {
+        id: "port_4",
+        title: "PlateNorm Bio-Assay Suite",
+        summary:
+          "High-precision microplate normalization workbench with automated baseline drift detection and reproducible audit exports.",
+        role: "Scientific UI Engineer",
+        discipline: "Biotech & Data Tools",
+        stack: ["React", "TypeScript", "Python FastAPI", "SVG"],
+        repositoryUrl: "https://github.com/zentrix-showcase/platenorm-suite",
+        metrics: "Cut weekly wet-lab QC processing from 4 hours to 8 minutes",
+        stars: 129,
+        authorName: "Nadia Okafor",
+        authorHeadline: "Staff Product & Data Visualization Engineer",
+        featured: false,
+        createdAt: "2026-09-14T09:45:00Z",
+      },
+    ],
+  };
+
+  const applications = [
+    {
+      id: "app_1",
+      jobId: "job_1",
+      jobTitle: "Distributed Telemetry Console & Alert Engine",
+      ownerType: "COMPANY" as const,
+      ownerName: "Nordkapp Systems",
+      organizationId: "org_nordkapp",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      freelancerEmail: "elena.vance@zentrix.dev",
+      freelancerHeadline: "Senior Full-Stack & Distributed Systems Architect",
+      proposedRate: 7500,
+      currency: "USD",
+      estimatedDays: 24,
+      coverNote:
+        "I architected a similar WebSocket-backed SRE telemetry console handling 18k events/sec. Ready to deliver Milestone 1 wireframes and virtualized grid within week one.",
+      status: "ACCEPTED" as ApplicationStatus,
+      submittedAt: "2026-12-11T10:15:00Z",
+      updatedAt: "2026-12-12T14:20:00Z",
+    },
+    {
+      id: "app_2",
+      jobId: "job_2",
+      jobTitle: "Multi-Currency Payout Ledger & Webhook Hardening",
+      ownerType: "COMPANY" as const,
+      ownerName: "Nordkapp Systems",
+      organizationId: "org_nordkapp",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      freelancerEmail: "elena.vance@zentrix.dev",
+      freelancerHeadline: "Senior Full-Stack & Distributed Systems Architect",
+      proposedRate: 8800,
+      currency: "USD",
+      estimatedDays: 20,
+      coverNote:
+        "Built idempotent Stripe Connect and PayPal batch payout pipelines with automated webhook signature verification and fee reconciliation.",
+      status: "SHORTLISTED" as ApplicationStatus,
+      submittedAt: "2026-12-13T09:00:00Z",
+      updatedAt: "2026-12-14T16:10:00Z",
+    },
+    {
+      id: "app_3",
+      jobId: "job_6",
+      jobTitle: "B2B Analytics Portal UI Architecture & Component Kit",
+      ownerType: "INDIVIDUAL_CLIENT" as const,
+      ownerName: "Priya Nair",
+      clientUserId: "user_client_1",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      freelancerEmail: "elena.vance@zentrix.dev",
+      freelancerHeadline: "Senior Full-Stack & Distributed Systems Architect",
+      proposedRate: 4200,
+      currency: "USD",
+      estimatedDays: 14,
+      coverNote:
+        "Happy to audit your existing screens, define a clean WCAG-AA token system, and ship production React + Tailwind components.",
+      status: "ACCEPTED" as ApplicationStatus,
+      submittedAt: "2026-12-14T13:00:00Z",
+      updatedAt: "2026-12-15T10:00:00Z",
+    },
+    {
+      id: "app_4",
+      jobId: "job_3",
+      jobTitle: "3D Warehouse Inspection Path & Defect Viewer",
+      ownerType: "COMPANY" as const,
+      ownerName: "Kestrel Robotics",
+      organizationId: "org_kestrel",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      freelancerEmail: "elena.vance@zentrix.dev",
+      freelancerHeadline: "Senior Full-Stack & Distributed Systems Architect",
+      proposedRate: 9500,
+      currency: "USD",
+      estimatedDays: 30,
+      coverNote:
+        "Experienced building WebGL spatial inspection tools with mesh defect annotations and PDF reporting.",
+      status: "ACCEPTED" as ApplicationStatus,
+      submittedAt: "2026-12-09T11:00:00Z",
+      updatedAt: "2026-12-10T09:00:00Z",
+    },
+  ];
+
+  const agreements: ProjectAgreement[] = [
+    {
+      id: "agr_1",
+      applicationId: "app_1",
+      jobId: "job_1",
+      jobTitle: "Distributed Telemetry Console & Alert Engine",
+      ownerType: "COMPANY",
+      ownerName: "Nordkapp Systems",
+      organizationId: "org_nordkapp",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      totalAmount: 7500,
+      currency: "USD",
+      platformCommissionPercentage: 40,
+      freelancerPercentage: 60,
+      platformCommissionAmount: 3000,
+      freelancerGrossAmount: 4500,
+      reconciledFeeTotal: 0,
+      freelancerNetPayout: 4500,
+      upfrontAmount: 3000,
+      completionAmount: 4500,
+      status: "ACTIVE",
+      clientConfirmedAt: "2026-12-12T15:00:00Z",
+      freelancerConfirmedAt: "2026-12-12T15:30:00Z",
+      agreedDeadline: "2027-01-09T17:00:00Z",
+      deliveryStatus: "SUBMITTED",
+      submissions: [
+        {
+          id: "sub_1",
+          version: 1,
+          message:
+            "Delivered virtualized log explorer, latency percentile charts, and keyboard shortcut palette against the OpenTelemetry staging endpoint.",
+          artifactUrl: "https://github.com/vellian-arch/zentrix/releases/tag/v1.0-telemetry",
+          status: "SUBMITTED",
+          reviewNotes: null,
+          submittedBy: "Elena Vance",
+          submittedAt: "2026-12-15T18:20:00Z",
+          reviewedAt: null,
+        },
+      ],
+      installments: [
+        {
+          id: "inst_1a",
+          stage: "UPFRONT_40",
+          percentage: 40,
+          amount: 3000,
+          processingFee: 0,
+          currency: "USD",
+          status: "PENDING",
+          paidAt: null,
+          releasedAt: null,
+        },
+        {
+          id: "inst_1b",
+          stage: "COMPLETION_60",
+          percentage: 60,
+          amount: 4500,
+          processingFee: 0,
+          currency: "USD",
+          status: "PENDING",
+          paidAt: null,
+          releasedAt: null,
+        },
+      ],
+      payoutStatus: "NOT_READY",
+      payoutDispatchedAt: null,
+      payoutDestinationLabel: null,
+    },
+    {
+      id: "agr_2",
+      applicationId: "app_3",
+      jobId: "job_6",
+      jobTitle: "B2B Analytics Portal UI Architecture & Component Kit",
+      ownerType: "INDIVIDUAL_CLIENT",
+      ownerName: "Priya Nair",
+      clientUserId: "user_client_1",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      totalAmount: 4200,
+      currency: "USD",
+      platformCommissionPercentage: 40,
+      freelancerPercentage: 60,
+      platformCommissionAmount: 1680,
+      freelancerGrossAmount: 2520,
+      reconciledFeeTotal: 49,
+      freelancerNetPayout: 2471,
+      upfrontAmount: 1680,
+      completionAmount: 2520,
+      status: "ACTIVE",
+      clientConfirmedAt: "2026-12-15T11:00:00Z",
+      freelancerConfirmedAt: "2026-12-15T11:20:00Z",
+      agreedDeadline: "2026-12-30T17:00:00Z",
+      deliveryStatus: "IN_PROGRESS",
+      submissions: [],
+      installments: [
+        {
+          id: "inst_2a",
+          stage: "UPFRONT_40",
+          percentage: 40,
+          amount: 1680,
+          processingFee: 49,
+          currency: "USD",
+          status: "PAID",
+          provider: "STRIPE",
+          transactionRef: "cs_test_a19f02e8",
+          paidAt: "2026-12-15T12:05:00Z",
+          releasedAt: null,
+        },
+        {
+          id: "inst_2b",
+          stage: "COMPLETION_60",
+          percentage: 60,
+          amount: 2520,
+          processingFee: 0,
+          currency: "USD",
+          status: "PENDING",
+          paidAt: null,
+          releasedAt: null,
+        },
+      ],
+      payoutStatus: "NOT_READY",
+      payoutDispatchedAt: null,
+      payoutDestinationLabel: null,
+    },
+    {
+      id: "agr_3",
+      applicationId: "app_4",
+      jobId: "job_3",
+      jobTitle: "3D Warehouse Inspection Path & Defect Viewer",
+      ownerType: "COMPANY",
+      ownerName: "Kestrel Robotics",
+      organizationId: "org_kestrel",
+      freelancerId: "user_freelancer_1",
+      freelancerName: "Elena Vance",
+      totalAmount: 9500,
+      currency: "USD",
+      platformCommissionPercentage: 40,
+      freelancerPercentage: 60,
+      platformCommissionAmount: 3800,
+      freelancerGrossAmount: 5700,
+      reconciledFeeTotal: 276,
+      freelancerNetPayout: 5424,
+      upfrontAmount: 3800,
+      completionAmount: 5700,
+      status: "COMPLETED",
+      clientConfirmedAt: "2026-12-10T10:00:00Z",
+      freelancerConfirmedAt: "2026-12-10T10:15:00Z",
+      agreedDeadline: "2026-12-20T17:00:00Z",
+      deliveryStatus: "APPROVED",
+      submissions: [
+        {
+          id: "sub_3",
+          version: 1,
+          message: "Completed WebGL point-cloud loader, defect pinning tool, and inspection summary exporter.",
+          artifactUrl: "https://github.com/zentrix-showcase/kinetix-spatial/releases/tag/v1.0",
+          status: "APPROVED",
+          reviewNotes: "Verified 60fps performance across test warehouse scans.",
+          submittedBy: "Elena Vance",
+          submittedAt: "2026-12-14T09:00:00Z",
+          reviewedAt: "2026-12-14T16:30:00Z",
+        },
+      ],
+      installments: [
+        {
+          id: "inst_3a",
+          stage: "UPFRONT_40",
+          percentage: 40,
+          amount: 3800,
+          processingFee: 111,
+          currency: "USD",
+          status: "HELD",
+          provider: "STRIPE",
+          transactionRef: "cs_test_k93b12c1",
+          paidAt: "2026-12-10T11:00:00Z",
+          releasedAt: null,
+        },
+        {
+          id: "inst_3b",
+          stage: "COMPLETION_60",
+          percentage: 60,
+          amount: 5700,
+          processingFee: 165,
+          currency: "USD",
+          status: "HELD",
+          provider: "STRIPE",
+          transactionRef: "cs_test_k93b99f4",
+          paidAt: "2026-12-14T17:00:00Z",
+          releasedAt: null,
+        },
+      ],
+      payoutStatus: "HELD_NO_DESTINATION",
+      payoutDispatchedAt: null,
+      payoutDestinationLabel: null,
+    },
+  ];
+
+  const payoutAccounts = [
+    {
+      id: "pay_1",
+      userId: "user_freelancer_1",
+      provider: "STRIPE" as const,
+      status: "ENABLED" as const,
+      recipientLabel: "Stripe Connect (DE · USD)",
+      country: "DE",
+      currency: "USD",
+      payoutsEnabled: true,
+      connectedAt: "2026-11-10T09:00:00Z",
+    },
+  ];
+
+  const disputes: PaymentDispute[] = [
+    {
+      id: "disp_1",
+      agreementId: "agr_2",
+      jobTitle: "B2B Analytics Portal UI Architecture & Component Kit",
+      openedByName: "Priya Nair",
+      openedByRole: "INDIVIDUAL_CLIENT",
+      reason: "Clarifying whether dark-mode chart tokens are included in Milestone 1 scope.",
+      requestedAction: "PARTIAL_SPLIT",
+      amountInDispute: 1680,
+      currency: "USD",
+      status: "OPEN",
+      resolutionNotes: null,
+      messages: [
+        {
+          id: "msg_1",
+          senderName: "Priya Nair",
+          senderRole: "INDIVIDUAL_CLIENT",
+          message: "Requesting confirmation on chart theme scope before final delivery.",
+          createdAt: "2026-12-15T16:10:00Z",
+        },
+      ],
+      createdAt: "2026-12-15T16:10:00Z",
+      resolvedAt: null,
+    },
+  ];
+
+  const webhookEvents = [
+    {
+      id: "wh_1",
+      provider: "STRIPE" as const,
+      eventType: "checkout.session.completed",
+      agreementId: "agr_2",
+      referenceId: "cs_test_a19f02e8",
+      amount: 1680,
+      currency: "USD",
+      status: "PROCESSED" as const,
+      receivedAt: "2026-12-15T12:05:02Z",
+    },
+    {
+      id: "wh_2",
+      provider: "STRIPE" as const,
+      eventType: "checkout.session.completed",
+      agreementId: "agr_3",
+      referenceId: "cs_test_k93b99f4",
+      amount: 5700,
+      currency: "USD",
+      status: "RETRY_QUEUED" as const,
+      receivedAt: "2026-12-14T17:00:04Z",
+    },
+  ];
+
+  const notifications = [
+    {
+      id: "notif_1",
+      title: "Deliverable v1 awaiting company review",
+      body: "Elena Vance submitted v1 for Distributed Telemetry Console & Alert Engine.",
+      category: "DELIVERY" as const,
+      read: false,
+      createdAt: "2026-12-15T18:20:00Z",
+    },
+    {
+      id: "notif_2",
+      title: "Payout held awaiting retry",
+      body: "3D Warehouse Inspection Path & Defect Viewer is fully paid and ready for payout dispatch.",
+      category: "PAYMENT" as const,
+      read: false,
+      createdAt: "2026-12-14T17:05:00Z",
+    },
+  ];
+
+  const hackathons: HackathonEvent[] = [
+    {
+      id: "hack_1",
+      title: "ZENTRIX FinTech & Escrow Infrastructure Sprint",
+      organizer: "Verve Ledger Tech × ZENTRIX",
+      sponsorOrganizationId: "org_verve_fin",
+      track: "Payments & Trust Systems",
+      status: "ACTIVE",
+      prizePool: 25000,
+      currency: "USD",
+      format: "REMOTE",
+      startDate: "2026-12-10",
+      endDate: "2026-12-28",
+      summary:
+        "Build verifiable milestone settlement tooling, webhook replay inspectors, or dispute evidence workflows for multi-party developer contracts.",
+      deliverableRequirements: [
+        "Public or demoable repository with setup guide",
+        "Working settlement state machine",
+        "3-minute architectural walkthrough video",
+      ],
+      participantsCount: 148,
+      sponsorEscrowStatus: "FUNDED_TO_ZENTRIX",
+      sponsorFundingProvider: "STRIPE",
+      sponsorTransactionRef: "cs_hack_verve_25k",
+      sponsorFundedAt: "2026-12-09T14:00:00Z",
+      platformCommissionPercentage: 40,
+      platformCommissionAmount: 10000,
+      netWinnerPool: 15000,
+      reconciledProcessingFee: 725,
+      judgingCriteria: [
+        { id: "crit_1a", label: "Architecture & State Machine", weightPercentage: 40 },
+        { id: "crit_1b", label: "Security & Auditability", weightPercentage: 35 },
+        { id: "crit_1c", label: "Developer UX & Documentation", weightPercentage: 25 },
+      ],
+      entries: [
+        {
+          id: "hent_1",
+          teamName: "Vance Protocol",
+          participantUserId: "user_freelancer_1",
+          participantName: "Elena Vance",
+          trackChoice: "Payments & Trust Systems",
+          repoUrl: "https://github.com/zentrix-showcase/ledger-escrow-engine",
+          submittedAt: "2026-12-15T11:20:00Z",
+        },
+        {
+          id: "hent_2",
+          teamName: "Nordic Edge Collective",
+          participantName: "Tomasz Kowalski",
+          trackChoice: "Payments & Trust Systems",
+          repoUrl: "https://github.com/zentrix-showcase/webhook-replay-guard",
+          submittedAt: "2026-12-15T16:40:00Z",
+        },
+        {
+          id: "hent_3",
+          teamName: "Apex Telemetry Lab",
+          participantName: "Nadia Okafor",
+          trackChoice: "Payments & Trust Systems",
+          repoUrl: "https://github.com/zentrix-showcase/dispute-merkle-vault",
+          submittedAt: "2026-12-16T08:15:00Z",
+        },
+      ],
+      judgedAt: null,
+      winnersPaidAt: null,
+      registeredByCurrentUser: null,
+    },
+    {
+      id: "hack_2",
+      title: "Nordic Grid Observability & Edge AI Challenge",
+      organizer: "Nordkapp Systems",
+      sponsorOrganizationId: "org_nordkapp",
+      track: "Distributed Telemetry",
+      status: "ACTIVE",
+      prizePool: 18000,
+      currency: "USD",
+      format: "HYBRID",
+      startDate: "2026-12-12",
+      endDate: "2027-01-26",
+      summary:
+        "Create compact anomaly detection agents and operator dashboards capable of running smoothly in bandwidth-constrained edge nodes.",
+      deliverableRequirements: [
+        "OpenTelemetry compatible ingest adapter",
+        "Real-time browser visualization",
+        "Benchmark latency report",
+      ],
+      participantsCount: 92,
+      sponsorEscrowStatus: "UNFUNDED",
+      platformCommissionPercentage: 40,
+      platformCommissionAmount: 7200,
+      netWinnerPool: 10800,
+      reconciledProcessingFee: 0,
+      judgingCriteria: [
+        { id: "crit_2a", label: "Ingestion Throughput & Accuracy", weightPercentage: 45 },
+        { id: "crit_2b", label: "Edge Resource Footprint", weightPercentage: 30 },
+        { id: "crit_2c", label: "Operator Telemetry Clarity", weightPercentage: 25 },
+      ],
+      entries: [
+        {
+          id: "hent_4",
+          teamName: "GridPulse IO",
+          participantUserId: "user_freelancer_1",
+          participantName: "Elena Vance",
+          trackChoice: "Distributed Telemetry",
+          repoUrl: "https://github.com/zentrix-showcase/otel-edge-sampler",
+          submittedAt: "2026-12-16T09:10:00Z",
+        },
+        {
+          id: "hent_5",
+          teamName: "Fjord Systems",
+          participantName: "Henrik Lind",
+          trackChoice: "Distributed Telemetry",
+          repoUrl: "https://github.com/zentrix-showcase/fjord-stream-monitor",
+          submittedAt: "2026-12-16T12:00:00Z",
+        },
+      ],
+      judgedAt: null,
+      winnersPaidAt: null,
+      registeredByCurrentUser: null,
+    },
+    {
+      id: "hack_3",
+      title: "Spatial Robotics & CAD Annotation Buildathon",
+      organizer: "Kestrel Robotics",
+      sponsorOrganizationId: "org_kestrel",
+      track: "3D & WebGL",
+      status: "UPCOMING",
+      prizePool: 15000,
+      currency: "USD",
+      format: "REMOTE",
+      startDate: "2027-02-03",
+      endDate: "2027-02-17",
+      summary:
+        "Prototype browser-native 3D inspection tools for industrial drone imagery, point-cloud diffs, and collaborative defect pinning.",
+      deliverableRequirements: [
+        "Interactive WebGL/Three.js scene",
+        "JSON annotation export",
+        "Keyboard navigation support",
+      ],
+      participantsCount: 64,
+      sponsorEscrowStatus: "FUNDED_TO_ZENTRIX",
+      sponsorFundingProvider: "PAYPAL",
+      sponsorTransactionRef: "PP_HACK_KESTREL_15K",
+      sponsorFundedAt: "2026-12-14T10:00:00Z",
+      platformCommissionPercentage: 40,
+      platformCommissionAmount: 6000,
+      netWinnerPool: 9000,
+      reconciledProcessingFee: 510,
+      judgingCriteria: [
+        { id: "crit_3a", label: "60fps Spatial Rendering", weightPercentage: 40 },
+        { id: "crit_3b", label: "Defect Pinning Precision", weightPercentage: 35 },
+        { id: "crit_3c", label: "Accessibility & Keyboard Flow", weightPercentage: 25 },
+      ],
+      entries: [],
+      judgedAt: null,
+      winnersPaidAt: null,
+      registeredByCurrentUser: null,
+    },
+    {
+      id: "hack_4",
+      title: "Open BioCompute Assay Workbench",
+      organizer: "Solis BioCompute",
+      sponsorOrganizationId: "org_verve_fin",
+      track: "Scientific Data",
+      status: "COMPLETED",
+      prizePool: 10000,
+      currency: "USD",
+      format: "REMOTE",
+      startDate: "2026-11-01",
+      endDate: "2026-11-15",
+      summary:
+        "Delivered reproducible tabular plate normalizers and calibration curve analyzers for distributed biotech labs.",
+      deliverableRequirements: [
+        "CSV/TSV parser with validation",
+        "Deterministic export format",
+      ],
+      participantsCount: 210,
+      sponsorEscrowStatus: "WINNERS_PAID",
+      sponsorFundingProvider: "STRIPE",
+      sponsorTransactionRef: "cs_hack_solis_10k",
+      sponsorFundedAt: "2026-10-28T09:00:00Z",
+      platformCommissionPercentage: 40,
+      platformCommissionAmount: 4000,
+      netWinnerPool: 6000,
+      reconciledProcessingFee: 290,
+      judgingCriteria: [
+        { id: "crit_4a", label: "Parser Accuracy & Determinism", weightPercentage: 50 },
+        { id: "crit_4b", label: "Lab Usability & Export Schema", weightPercentage: 50 },
+      ],
+      entries: [
+        {
+          id: "hent_6",
+          teamName: "BioMatrix Core",
+          participantUserId: "user_freelancer_1",
+          participantName: "Elena Vance",
+          trackChoice: "Scientific Data",
+          repoUrl: "https://github.com/zentrix-showcase/assay-plate-normalizer",
+          submittedAt: "2026-11-14T15:00:00Z",
+          criteriaScores: { crit_4a: 96, crit_4b: 94 },
+          totalScore: 95,
+          placement: 1,
+          prizePercentage: 60,
+          grossPrizeShare: 3600,
+          netWinnerPayout: 3600,
+          payoutStatus: "DISPATCHED",
+          payoutReference: "po_hack_91b2a1",
+          payoutDestinationLabel: "Stripe Connect (DE · USD)",
+          paidAt: "2026-11-17T12:00:00Z",
+        },
+        {
+          id: "hent_7",
+          teamName: "Helix Curve Studio",
+          participantName: "Mateo Silva",
+          trackChoice: "Scientific Data",
+          repoUrl: "https://github.com/zentrix-showcase/calibration-curve-ui",
+          submittedAt: "2026-11-14T18:10:00Z",
+          criteriaScores: { crit_4a: 88, crit_4b: 90 },
+          totalScore: 89,
+          placement: 2,
+          prizePercentage: 40,
+          grossPrizeShare: 2400,
+          netWinnerPayout: 2400,
+          payoutStatus: "DISPATCHED",
+          payoutReference: "po_hack_91b2c8",
+          payoutDestinationLabel: "PayPal Payout (mateo@helix.dev)",
+          paidAt: "2026-11-17T12:00:05Z",
+        },
+      ],
+      judgedAt: "2026-11-17T11:30:00Z",
+      winnersPaidAt: "2026-11-17T12:00:05Z",
+      registeredByCurrentUser: null,
+    },
+  ];
+
+  return {
+    users,
+    currentUserId: "user_freelancer_1",
+    platformSettings: {
+      automaticPayoutsEnabled: true,
+      stripeMode: "LIVE",
+      paypalMode: "LIVE",
+      payoneerMode: "SANDBOX",
+      platformCommissionRate: 40,
+    },
+    freelancerProfile,
+    companies,
+    jobs,
+    bookmarks: ["job_2", "job_3"],
+    applications,
+    agreements,
+    payoutAccounts,
+    disputes,
+    webhookEvents,
+    notifications,
+    hackathons,
+  };
+}
+
+function loadStore(): StoreState {
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const raw = fs.readFileSync(STORE_FILE, "utf8");
+      const parsed = JSON.parse(raw) as StoreState;
+      const seedDefaults = createSeedState();
+      const avatarDefaults: Record<string, string> = {
+        user_freelancer_1: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
+        user_company_1: "/src/assets/images/avatar_marcus_lead_1797449893226.jpg",
+        user_client_1: "/src/assets/images/avatar_priya_founder_1797449894635.jpg",
+      };
+      parsed.users?.forEach((u) => {
+        if (!u.avatarUrl && avatarDefaults[u.id]) {
+          u.avatarUrl = avatarDefaults[u.id];
+        }
+      });
+      if (parsed.platformSettings && !parsed.platformSettings.payoneerMode) {
+        parsed.platformSettings.payoneerMode = "SANDBOX";
+      }
+
+      // Backfill hackathon escrow, 40% commission, judging criteria & entries on existing stores
+      if (Array.isArray(parsed.hackathons)) {
+        parsed.hackathons = parsed.hackathons.map((hack) => {
+          if (hack.sponsorEscrowStatus && Array.isArray(hack.judgingCriteria) && Array.isArray(hack.entries)) {
+            return hack;
+          }
+          const matchedSeed = seedDefaults.hackathons.find((s) => s.id === hack.id);
+          if (matchedSeed) {
+            return {
+              ...matchedSeed,
+              ...hack,
+              sponsorOrganizationId: hack.sponsorOrganizationId ?? matchedSeed.sponsorOrganizationId,
+              sponsorEscrowStatus: hack.sponsorEscrowStatus ?? matchedSeed.sponsorEscrowStatus,
+              sponsorFundingProvider: hack.sponsorFundingProvider ?? matchedSeed.sponsorFundingProvider,
+              sponsorTransactionRef: hack.sponsorTransactionRef ?? matchedSeed.sponsorTransactionRef,
+              sponsorFundedAt: hack.sponsorFundedAt ?? matchedSeed.sponsorFundedAt,
+              platformCommissionPercentage:
+                hack.platformCommissionPercentage ?? matchedSeed.platformCommissionPercentage,
+              platformCommissionAmount:
+                hack.platformCommissionAmount ?? matchedSeed.platformCommissionAmount,
+              netWinnerPool: hack.netWinnerPool ?? matchedSeed.netWinnerPool,
+              reconciledProcessingFee:
+                hack.reconciledProcessingFee ?? matchedSeed.reconciledProcessingFee,
+              judgingCriteria:
+                hack.judgingCriteria ?? matchedSeed.judgingCriteria,
+              entries: hack.entries ?? matchedSeed.entries,
+              judgedAt: hack.judgedAt ?? matchedSeed.judgedAt,
+              winnersPaidAt: hack.winnersPaidAt ?? matchedSeed.winnersPaidAt,
+            };
+          }
+          const pct = parsed.platformSettings?.platformCommissionRate ?? 40;
+          const comm = Math.round((hack.prizePool * pct) / 100);
+          return {
+            ...hack,
+            sponsorEscrowStatus: hack.sponsorEscrowStatus ?? "UNFUNDED",
+            platformCommissionPercentage: pct,
+            platformCommissionAmount: comm,
+            netWinnerPool: hack.prizePool - comm,
+            reconciledProcessingFee: 0,
+            judgingCriteria: [
+              { id: "crit_def_1", label: "Technical Execution", weightPercentage: 50 },
+              { id: "crit_def_2", label: "Reliability & Security", weightPercentage: 50 },
+            ],
+            entries: [],
+          };
+        });
+      }
+      return parsed;
+    }
+  } catch {
+    // Fall back to clean seed state
+  }
+  const seed = createSeedState();
+  saveStore(seed);
+  return seed;
+}
+
+function saveStore(state: StoreState): void {
+  try {
+    fs.writeFileSync(STORE_FILE, JSON.stringify(state, null, 2), "utf8");
+  } catch {
+    // Ignore ephemeral write errors
+  }
+}
+
+function addNotification(
+  state: StoreState,
+  title: string,
+  body: string,
+  category: "PAYMENT" | "AGREEMENT" | "DELIVERY" | "DISPUTE" | "SYSTEM"
+) {
+  state.notifications.unshift({
+    id: `notif_${crypto.randomBytes(3).toString("hex")}`,
+    title,
+    body,
+    category,
+    read: false,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+function createAgreementForApplication(
+  state: StoreState,
+  appId: string
+): ProjectAgreement | null {
+  const existing = state.agreements.find((a) => a.applicationId === appId);
+  if (existing) return existing;
+
+  const app = state.applications.find((a) => a.id === appId);
+  if (!app) return null;
+
+  const totalAmount = Number(app.proposedRate) || 4000;
+  const commissionPct = state.platformSettings?.platformCommissionRate ?? 40;
+  const freelancerPct = Math.max(0, 100 - commissionPct);
+  const platformCommissionAmount = Math.round((totalAmount * commissionPct) / 100);
+  const freelancerGrossAmount = totalAmount - platformCommissionAmount;
+  const upfrontAmount = Math.round(totalAmount * 0.4);
+  const completionAmount = totalAmount - upfrontAmount;
+  const deadline = new Date(
+    Date.now() + (app.estimatedDays || 21) * 86400 * 1000
+  ).toISOString();
+
+  const agreement: ProjectAgreement = {
+    id: `agr_${crypto.randomBytes(4).toString("hex")}`,
+    applicationId: app.id,
+    jobId: app.jobId,
+    jobTitle: app.jobTitle,
+    ownerType: app.ownerType,
+    ownerName: app.ownerName,
+    organizationId: app.organizationId,
+    clientUserId: app.clientUserId,
+    freelancerId: app.freelancerId,
+    freelancerName: app.freelancerName,
+    totalAmount,
+    currency: app.currency || "USD",
+    platformCommissionPercentage: commissionPct,
+    freelancerPercentage: freelancerPct,
+    platformCommissionAmount,
+    freelancerGrossAmount,
+    reconciledFeeTotal: 0,
+    freelancerNetPayout: freelancerGrossAmount,
+    upfrontAmount,
+    completionAmount,
+    status: "PENDING_CONFIRMATION",
+    clientConfirmedAt: null,
+    freelancerConfirmedAt: null,
+    agreedDeadline: deadline,
+    deliveryStatus: "NOT_STARTED",
+    submissions: [],
+    installments: [
+      {
+        id: `inst_${crypto.randomBytes(3).toString("hex")}`,
+        stage: "UPFRONT_40",
+        percentage: 40,
+        amount: upfrontAmount,
+        processingFee: 0,
+        currency: app.currency || "USD",
+        status: "PENDING",
+        paidAt: null,
+        releasedAt: null,
+      },
+      {
+        id: `inst_${crypto.randomBytes(3).toString("hex")}`,
+        stage: "COMPLETION_60",
+        percentage: 60,
+        amount: completionAmount,
+        processingFee: 0,
+        currency: app.currency || "USD",
+        status: "PENDING",
+        paidAt: null,
+        releasedAt: null,
+      },
+    ],
+    payoutStatus: "NOT_READY",
+    payoutDispatchedAt: null,
+    payoutDestinationLabel: null,
+  };
+
+  state.agreements.unshift(agreement);
+  addNotification(
+    state,
+    "New project agreement initialized",
+    `${app.ownerName} accepted ${app.freelancerName}'s proposal for ${app.jobTitle}.`,
+    "AGREEMENT"
+  );
+  return agreement;
+}
+
+function applyAgreementInstallmentPayment(
+  state: StoreState,
+  agr: ProjectAgreement,
+  stage: "UPFRONT_40" | "COMPLETION_60",
+  provider: PaymentProvider,
+  txRef: string,
+  fee?: number
+): boolean {
+  const installment = agr.installments.find((i) => i.stage === stage);
+  if (!installment || installment.paidAt) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  const resolvedFee = fee ?? estimateFee(installment.amount, provider);
+
+  installment.status = "PAID";
+  installment.provider = provider;
+  installment.processingFee = resolvedFee;
+  installment.transactionRef = txRef;
+  installment.paidAt = now;
+
+  agr.reconciledFeeTotal = agr.installments.reduce(
+    (sum, i) => sum + (i.processingFee || 0),
+    0
+  );
+  agr.freelancerNetPayout = Math.max(
+    0,
+    agr.freelancerGrossAmount - agr.reconciledFeeTotal
+  );
+
+  if (stage === "UPFRONT_40" && agr.deliveryStatus === "NOT_STARTED") {
+    agr.deliveryStatus = "IN_PROGRESS";
+  }
+
+  if (!state.webhookEvents.some((ev) => ev.referenceId === txRef)) {
+    state.webhookEvents.unshift({
+      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+      provider,
+      eventType:
+        provider === "STRIPE"
+          ? "checkout.session.completed"
+          : provider === "PAYONEER"
+            ? "PAYONEER.CHECKOUT.COMPLETED"
+            : "PAYMENT.CAPTURE.COMPLETED",
+      agreementId: agr.id,
+      referenceId: txRef,
+      amount: installment.amount,
+      currency: agr.currency,
+      status: "PROCESSED",
+      receivedAt: now,
+    });
+  }
+
+  addNotification(
+    state,
+    `${stage === "UPFRONT_40" ? "40% Upfront" : "60% Completion"} payment received`,
+    `${agr.ownerName} funded $${installment.amount.toLocaleString()} via ${provider} (${txRef}).`,
+    "PAYMENT"
+  );
+  return true;
+}
+
+function applyHackathonFunding(
+  state: StoreState,
+  hack: HackathonEvent,
+  provider: PaymentProvider,
+  txRef: string,
+  fee?: number
+): boolean {
+  if (hack.sponsorEscrowStatus !== "UNFUNDED") {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  hack.sponsorEscrowStatus = "FUNDED_TO_ZENTRIX";
+  hack.sponsorFundingProvider = provider;
+  hack.sponsorTransactionRef = txRef;
+  hack.sponsorFundedAt = now;
+  hack.platformCommissionPercentage = 40;
+  hack.platformCommissionAmount = Math.round((hack.prizePool * 40) / 100);
+  hack.netWinnerPool = hack.prizePool - hack.platformCommissionAmount;
+  hack.reconciledProcessingFee = fee ?? estimateFee(hack.prizePool, provider);
+  if (hack.status === "UPCOMING") {
+    hack.status = "ACTIVE";
+  }
+
+  if (!state.webhookEvents.some((ev) => ev.referenceId === txRef)) {
+    state.webhookEvents.unshift({
+      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+      provider,
+      eventType:
+        provider === "STRIPE"
+          ? "checkout.session.completed"
+          : provider === "PAYONEER"
+            ? "PAYONEER.CHECKOUT.COMPLETED"
+            : "PAYMENT.CAPTURE.COMPLETED",
+      agreementId: hack.id,
+      referenceId: txRef,
+      amount: hack.prizePool,
+      currency: hack.currency,
+      status: "PROCESSED",
+      receivedAt: now,
+    });
+  }
+
+  addNotification(
+    state,
+    "Sponsor prize pool funded to ZENTRIX",
+    `${hack.organizer} paid $${hack.prizePool.toLocaleString()} to ZENTRIX (${provider} · ${txRef}) for ${hack.title}.`,
+    "PAYMENT"
+  );
+  return true;
+}
+
+async function executeAgreementPayout(
+  state: StoreState,
+  agr: ProjectAgreement,
+  options?: { forceManualRetry?: boolean }
+): Promise<boolean> {
+  const forceRetry = Boolean(options?.forceManualRetry);
+  const allPaid = agr.installments.every((i) => i.paidAt !== null);
+  const hasPaidInstallment = agr.installments.some((i) => i.paidAt !== null);
+  const hasOpenDispute = state.disputes.some(
+    (d) =>
+      d.agreementId === agr.id &&
+      (d.status === "OPEN" || d.status === "UNDER_REVIEW")
+  );
+
+  if (agr.payoutStatus === "DISPATCHED") {
+    return false;
+  }
+  if (hasOpenDispute) {
+    return false;
+  }
+  if (!forceRetry && (!allPaid || agr.deliveryStatus !== "APPROVED")) {
+    return false;
+  }
+  if (forceRetry && !hasPaidInstallment) {
+    return false;
+  }
+
+  agr.status = "COMPLETED";
+  const payoutDest = state.payoutAccounts.find(
+    (p) => p.userId === agr.freelancerId && p.payoutsEnabled
+  );
+  if (!payoutDest || (!state.platformSettings.automaticPayoutsEnabled && !forceRetry)) {
+    agr.payoutStatus = "HELD_NO_DESTINATION";
+    agr.installments.forEach((i) => {
+      if (i.status === "PAID") i.status = "HELD";
+    });
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  let payoutRef = forceRetry
+    ? `po_retry_${crypto.randomBytes(3).toString("hex")}`
+    : `po_${crypto.randomBytes(4).toString("hex")}`;
+
+  try {
+    if (
+      payoutDest.provider === "STRIPE" &&
+      isStripeConfigured() &&
+      payoutDest.stripeAccountId
+    ) {
+      const transfer = await dispatchStripeTransfer({
+        amountUsd: agr.freelancerNetPayout,
+        currency: agr.currency,
+        destinationAccountId: payoutDest.stripeAccountId,
+        transferGroup: agr.id,
+        metadata: {
+          agreementId: agr.id,
+          freelancerId: agr.freelancerId,
+        },
+      });
+      payoutRef = transfer.transferId;
+    } else if (payoutDest.provider === "PAYPAL" && isPayPalConfigured()) {
+      const freelancerUser = state.users.find((u) => u.id === agr.freelancerId);
+      const recipientEmail = payoutDest.paypalEmail || freelancerUser?.email;
+      if (!recipientEmail) {
+        agr.payoutStatus = "HELD_NO_DESTINATION";
+        return false;
+      }
+      const batch = await dispatchPayPalPayout({
+        recipientEmail,
+        amountUsd: agr.freelancerNetPayout,
+        currency: agr.currency,
+        note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
+        referenceKey: agr.id,
+        settingMode: state.platformSettings.paypalMode,
+      });
+      payoutRef = batch.batchId;
+    } else if (
+      payoutDest.provider === "PAYONEER" &&
+      isPayoneerConfigured() &&
+      payoutDest.payoneerPayeeId
+    ) {
+      const po = await dispatchPayoneerPayout({
+        payeeId: payoutDest.payoneerPayeeId,
+        amountUsd: agr.freelancerNetPayout,
+        currency: agr.currency,
+        description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
+        referenceId: agr.id,
+        settingMode: state.platformSettings.payoneerMode,
+      });
+      payoutRef = po.payoutId;
+    }
+  } catch (err) {
+    agr.payoutStatus = "FAILED";
+    state.webhookEvents.unshift({
+      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+      provider: payoutDest.provider,
+      eventType:
+        payoutDest.provider === "STRIPE"
+          ? "transfer.failed"
+          : payoutDest.provider === "PAYONEER"
+            ? "PAYONEER.PAYOUT.FAILED"
+            : "PAYMENT.PAYOUTS-ITEM.FAILED",
+      agreementId: agr.id,
+      referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
+      amount: agr.freelancerNetPayout,
+      currency: agr.currency,
+      status: "RETRY_QUEUED",
+      receivedAt: now,
+    });
+    addNotification(
+      state,
+      "Payout dispatch queued for retry",
+      `Gateway payout for ${agr.jobTitle} encountered a transient error and was queued for retry.`,
+      "PAYMENT"
+    );
+    return false;
+  }
+
+  agr.payoutStatus = "DISPATCHED";
+  agr.payoutDispatchedAt = now;
+  agr.payoutDestinationLabel = payoutDest.recipientLabel;
+  agr.installments.forEach((i) => {
+    if (i.paidAt) {
+      i.status = "RELEASED";
+      i.releasedAt = now;
+    }
+  });
+
+  state.webhookEvents.forEach((ev) => {
+    if (ev.agreementId === agr.id && ev.status === "RETRY_QUEUED") {
+      ev.status = "PROCESSED";
+    }
+  });
+
+  state.webhookEvents.unshift({
+    id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+    provider: payoutDest.provider,
+    eventType: forceRetry
+      ? "admin.payout.retry_dispatched"
+      : payoutDest.provider === "STRIPE"
+        ? "transfer.created"
+        : payoutDest.provider === "PAYONEER"
+          ? "PAYONEER.PAYOUT.COMPLETED"
+          : "PAYMENT.PAYOUTS-ITEM.SUCCEEDED",
+    agreementId: agr.id,
+    referenceId: payoutRef,
+    amount: agr.freelancerNetPayout,
+    currency: agr.currency,
+    status: "PROCESSED",
+    receivedAt: now,
+  });
+
+  addNotification(
+    state,
+    forceRetry ? "Held payout retried & dispatched" : "Freelancer payout dispatched",
+    `$${agr.freelancerNetPayout.toLocaleString()} released to ${payoutDest.recipientLabel} for ${agr.jobTitle}.`,
+    "PAYMENT"
+  );
+  return true;
+}
+
+async function executeHackathonWinnerPayouts(
+  state: StoreState,
+  hack: HackathonEvent,
+  forceManualRetry = false
+): Promise<boolean> {
+  if (hack.sponsorEscrowStatus === "WINNERS_PAID") return false;
+  const winners = hack.entries.filter(
+    (e) => e.placement !== undefined && (e.netWinnerPayout ?? 0) > 0
+  );
+  if (winners.length === 0) return false;
+
+  const autoEnabled = state.platformSettings.automaticPayoutsEnabled;
+  if (!autoEnabled && !forceManualRetry) {
+    winners.forEach((w) => {
+      if (w.payoutStatus !== "DISPATCHED") {
+        w.payoutStatus = "HELD_NO_DESTINATION";
+      }
+    });
+    hack.sponsorEscrowStatus = "PAYOUT_HELD";
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  let allDispatched = true;
+
+  for (const winner of winners) {
+    if (winner.payoutStatus === "DISPATCHED") continue;
+
+    const participantRail = winner.participantUserId
+      ? state.payoutAccounts.find(
+          (p) => p.userId === winner.participantUserId && p.payoutsEnabled
+        )
+      : state.payoutAccounts.find((p) => p.payoutsEnabled);
+
+    const provider =
+      participantRail?.provider ?? hack.sponsorFundingProvider ?? "STRIPE";
+    const destinationLabel =
+      participantRail?.recipientLabel ??
+      (provider === "PAYPAL"
+        ? `PayPal (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
+        : provider === "PAYONEER"
+          ? `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
+          : `Stripe Connect (${winner.teamName})`);
+
+    if (!participantRail && winner.participantUserId) {
+      winner.payoutStatus = "HELD_NO_DESTINATION";
+      allDispatched = false;
+      continue;
+    }
+
+    let payoutRef = `po_hack_${crypto.randomBytes(3).toString("hex")}`;
+    const awardAmount = winner.netWinnerPayout ?? 0;
+
+    try {
+      if (
+        provider === "STRIPE" &&
+        isStripeConfigured() &&
+        participantRail?.stripeAccountId
+      ) {
+        const transfer = await dispatchStripeTransfer({
+          amountUsd: awardAmount,
+          currency: hack.currency,
+          destinationAccountId: participantRail.stripeAccountId,
+          transferGroup: hack.id,
+          metadata: {
+            hackathonId: hack.id,
+            entryId: winner.id,
+            placement: String(winner.placement ?? 1),
+          },
+        });
+        payoutRef = transfer.transferId;
+      } else if (provider === "PAYPAL" && isPayPalConfigured()) {
+        const winnerUser = winner.participantUserId
+          ? state.users.find((u) => u.id === winner.participantUserId)
+          : undefined;
+        const recipientEmail = participantRail?.paypalEmail || winnerUser?.email;
+        if (recipientEmail) {
+          const batch = await dispatchPayPalPayout({
+            recipientEmail,
+            amountUsd: awardAmount,
+            currency: hack.currency,
+            note: `ZENTRIX Hackathon Prize (${hack.title})`,
+            referenceKey: `${hack.id}_${winner.id}`,
+            settingMode: state.platformSettings.paypalMode,
+          });
+          payoutRef = batch.batchId;
+        }
+      } else if (
+        provider === "PAYONEER" &&
+        isPayoneerConfigured() &&
+        participantRail?.payoneerPayeeId
+      ) {
+        const po = await dispatchPayoneerPayout({
+          payeeId: participantRail.payoneerPayeeId,
+          amountUsd: awardAmount,
+          currency: hack.currency,
+          description: `ZENTRIX Hackathon Prize (${hack.title})`,
+          referenceId: `${hack.id}_${winner.id}`,
+          settingMode: state.platformSettings.payoneerMode,
+        });
+        payoutRef = po.payoutId;
+      }
+    } catch {
+      winner.payoutStatus = "HELD_NO_DESTINATION";
+      allDispatched = false;
+      state.webhookEvents.unshift({
+        id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+        provider,
+        eventType:
+          provider === "STRIPE"
+            ? "transfer.failed"
+            : provider === "PAYONEER"
+              ? "PAYONEER.PAYOUT.FAILED"
+              : "PAYMENT.PAYOUTS-ITEM.FAILED",
+        agreementId: hack.id,
+        referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
+        amount: awardAmount,
+        currency: hack.currency,
+        status: "RETRY_QUEUED",
+        receivedAt: now,
+      });
+      continue;
+    }
+
+    winner.payoutStatus = "DISPATCHED";
+    winner.payoutReference = payoutRef;
+    winner.payoutDestinationLabel = destinationLabel;
+    winner.paidAt = now;
+
+    state.webhookEvents.unshift({
+      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+      provider,
+      eventType:
+        provider === "STRIPE"
+          ? "transfer.created"
+          : provider === "PAYONEER"
+            ? "PAYONEER.PAYOUT.COMPLETED"
+            : "PAYMENT.PAYOUTS-ITEM.SUCCEEDED",
+      agreementId: hack.id,
+      referenceId: payoutRef,
+      amount: awardAmount,
+      currency: hack.currency,
+      status: "PROCESSED",
+      receivedAt: now,
+    });
+  }
+
+  if (allDispatched) {
+    hack.sponsorEscrowStatus = "WINNERS_PAID";
+    hack.status = "COMPLETED";
+    hack.winnersPaidAt = now;
+    addNotification(
+      state,
+      "Hackathon winner payouts dispatched",
+      `Judging criteria verified and automated winner awards dispatched across ${winners.length} winning teams for ${hack.title}.`,
+      "PAYMENT"
+    );
+    return true;
+  }
+
+  hack.sponsorEscrowStatus = "PAYOUT_HELD";
+  return false;
+}
+
+function sanitizeAgreementForViewer(
+  agr: ProjectAgreement,
+  viewerRole: UserRole
+): ProjectAgreement {
+  if (viewerRole === "ADMIN") return agr;
+  return {
+    ...agr,
+    platformCommissionPercentage: 0,
+    platformCommissionAmount: 0,
+    freelancerPercentage: 100,
+  };
+}
+
+function sanitizeHackathonForViewer(
+  hack: HackathonEvent,
+  viewer: UserAccount
+): HackathonEvent {
+  const userReg =
+    hack.registrations?.[viewer.id] ??
+    (viewer.id === "user_freelancer_1" ? hack.registeredByCurrentUser ?? null : null);
+  const { registrations: _omitRegistrations, ...publicHack } = hack;
+  if (viewer.role === "ADMIN") {
+    return {
+      ...publicHack,
+      registeredByCurrentUser: userReg,
+    };
+  }
+  return {
+    ...publicHack,
+    registeredByCurrentUser: userReg,
+    platformCommissionPercentage: 0,
+    platformCommissionAmount: 0,
+    netWinnerPool: hack.prizePool,
+    entries: hack.entries.map((entry) => ({
+      ...entry,
+      grossPrizeShare: entry.netWinnerPayout,
+    })),
+  };
+}
+
+function sanitizeNotificationsForViewer(
+  notifications: StoreState["notifications"],
+  viewerRole: UserRole
+): StoreState["notifications"] {
+  if (viewerRole === "ADMIN") return notifications;
+  return notifications.filter(
+    (n) =>
+      !/commission|retained|40%\s*fee|60%\s*net|admin security|held payout retried|password reset requested/i.test(
+        `${n.title} ${n.body}`
+      )
+  );
+}
+
+function sanitizeStateForViewer(
+  state: StoreState,
+  viewer: UserAccount
+): StoreState {
+  const publicEscrowVolume = state.agreements.reduce(
+    (sum, a) => sum + a.totalAmount,
+    0
+  );
+
+  const gatewayStatus = getPaymentGatewayStatus(
+    state.platformSettings.paypalMode,
+    state.platformSettings.payoneerMode,
+    state.platformSettings.stripeMode
+  );
+
+  if (viewer.role === "ADMIN") {
+    return {
+      ...state,
+      publicEscrowVolume,
+      gatewayStatus,
+      hackathons: state.hackathons.map((hack) =>
+        sanitizeHackathonForViewer(hack, viewer)
+      ),
+    };
+  }
+
+  const visibleAgreements = state.agreements.filter(
+    (agr) => agr.freelancerId === viewer.id || isAgreementClientOwner(viewer, agr)
+  );
+  const visibleAgreementIds = new Set(visibleAgreements.map((a) => a.id));
+
+  const visibleApplications = state.applications.filter(
+    (app) => app.freelancerId === viewer.id || isAgreementClientOwner(viewer, app)
+  );
+
+  const visibleJobs = state.jobs.filter(
+    (job) =>
+      job.status === "PUBLISHED" ||
+      isOrgOwner(viewer, job.organizationId) ||
+      job.clientUserId === viewer.id
+  );
+
+  return {
+    ...state,
+    users: [viewer],
+    currentUserId: viewer.id,
+    publicEscrowVolume,
+    gatewayStatus,
+    platformSettings: {
+      ...state.platformSettings,
+      platformCommissionRate: 0,
+    },
+    jobs: visibleJobs,
+    applications: visibleApplications,
+    agreements: visibleAgreements.map((agr) =>
+      sanitizeAgreementForViewer(agr, viewer.role)
+    ),
+    payoutAccounts: state.payoutAccounts.filter((p) => p.userId === viewer.id),
+    disputes: state.disputes.filter((d) => visibleAgreementIds.has(d.agreementId)),
+    webhookEvents: [],
+    hackathons: state.hackathons.map((hack) =>
+      sanitizeHackathonForViewer(hack, viewer)
+    ),
+    notifications: sanitizeNotificationsForViewer(state.notifications, viewer.role),
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=()"
+    );
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    if (req.secure || req.headers["x-forwarded-proto"] === "https") {
+      res.setHeader(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains"
+      );
+    }
+    next();
+  });
+
+  app.post(
+    "/api/webhooks/stripe",
+    express.raw({ type: "application/json", limit: "512kb" }),
+    async (req, res) => {
+      const signature = req.headers["stripe-signature"];
+      if (!signature || typeof signature !== "string" || !Buffer.isBuffer(req.body)) {
+        res.status(400).json({ message: "Missing Stripe signature header or raw payload." });
+        return;
+      }
+      let event;
+      try {
+        event = constructStripeWebhookEvent(req.body, signature);
+      } catch {
+        res.status(400).json({ message: "Invalid Stripe webhook signature." });
+        return;
+      }
+
+      const state = loadStore();
+      if (
+        event.type === "checkout.session.completed" ||
+        event.type === "checkout.session.async_payment_succeeded"
+      ) {
+        const session = event.data.object as {
+          id?: string;
+          metadata?: Record<string, string>;
+        };
+        const meta = session.metadata ?? {};
+        const txRef = session.id || event.id;
+        if (
+          meta.kind === "AGREEMENT" &&
+          meta.agreementId &&
+          (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
+        ) {
+          const agr = state.agreements.find((a) => a.id === meta.agreementId);
+          if (agr && applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", txRef)) {
+            await executeAgreementPayout(state, agr);
+            saveStore(state);
+          }
+        } else if (meta.kind === "HACKATHON" && meta.hackathonId) {
+          const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
+          if (hack && applyHackathonFunding(state, hack, "STRIPE", txRef)) {
+            saveStore(state);
+          }
+        }
+      } else if (event.type === "account.updated") {
+        const acct = event.data.object as { id?: string; payouts_enabled?: boolean };
+        if (acct.id) {
+          let changed = false;
+          const impactedUsers = new Set<string>();
+          state.payoutAccounts.forEach((p) => {
+            if (p.stripeAccountId === acct.id) {
+              const ready = Boolean(acct.payouts_enabled);
+              p.payoutsEnabled = ready;
+              p.status = ready ? "ENABLED" : "PENDING";
+              changed = true;
+              if (ready) impactedUsers.add(p.userId);
+            }
+          });
+          for (const uid of impactedUsers) {
+            for (const agr of state.agreements) {
+              if (
+                agr.freelancerId === uid &&
+                (agr.payoutStatus === "HELD_NO_DESTINATION" || agr.payoutStatus === "FAILED")
+              ) {
+                await executeAgreementPayout(state, agr);
+              }
+            }
+            for (const hack of state.hackathons) {
+              if (
+                hack.sponsorEscrowStatus === "PAYOUT_HELD" &&
+                hack.entries.some((e) => e.participantUserId === uid)
+              ) {
+                await executeHackathonWinnerPayouts(state, hack);
+              }
+            }
+          }
+          if (changed) saveStore(state);
+        }
+      }
+
+      res.json({ received: true });
+    }
+  );
+
+  app.post(
+    "/api/webhooks/paypal",
+    express.json({ limit: "512kb" }),
+    async (req, res) => {
+      const state = loadStore();
+      const verified = await verifyPayPalWebhookSignature({
+        headers: req.headers,
+        webhookEvent: req.body,
+        settingMode: state.platformSettings.paypalMode,
+      });
+      if (!verified) {
+        res.status(401).json({ message: "Invalid or unverified PayPal webhook signature." });
+        return;
+      }
+
+      const payload = (req.body ?? {}) as {
+        event_type?: string;
+        resource?: {
+          id?: string;
+          custom_id?: string;
+          purchase_units?: { custom_id?: string }[];
+        };
+      };
+
+      const eventType = payload.event_type || "";
+      if (
+        eventType === "CHECKOUT.ORDER.APPROVED" ||
+        eventType === "PAYMENT.CAPTURE.COMPLETED"
+      ) {
+        const resource = payload.resource;
+        const customId = String(
+          resource?.custom_id || resource?.purchase_units?.[0]?.custom_id || ""
+        );
+        const txRef = String(resource?.id || `PP_${crypto.randomBytes(4).toString("hex")}`);
+        if (customId.startsWith("agr:")) {
+          const [, agreementId, rawStage] = customId.split(":");
+          const agr = state.agreements.find((a) => a.id === agreementId);
+          const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
+          if (agr && applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", txRef)) {
+            await executeAgreementPayout(state, agr);
+            saveStore(state);
+          }
+        } else if (customId.startsWith("hack:")) {
+          const [, hackathonId] = customId.split(":");
+          const hack = state.hackathons.find((h) => h.id === hackathonId);
+          if (hack && applyHackathonFunding(state, hack, "PAYPAL", txRef)) {
+            saveStore(state);
+          }
+        }
+      }
+
+      res.json({ received: true });
+    }
+  );
+
+  app.post(
+    "/api/webhooks/payoneer",
+    express.raw({ type: "application/json", limit: "512kb" }),
+    async (req, res) => {
+      const sigHeader = String(
+        req.headers["x-payoneer-signature"] ||
+          req.headers["x-webhook-signature"] ||
+          ""
+      );
+      if (
+        !Buffer.isBuffer(req.body) ||
+        !verifyPayoneerWebhookSignature(req.body, sigHeader)
+      ) {
+        res.status(401).json({ message: "Invalid or unverified Payoneer webhook signature." });
+        return;
+      }
+
+      let payload: {
+        event_type?: string;
+        event?: string;
+        data?: {
+          id?: string;
+          transaction_id?: string;
+          payee_id?: string;
+          status?: string;
+          metadata?: Record<string, string>;
+        };
+      };
+      try {
+        payload = JSON.parse(req.body.toString("utf8")) as typeof payload;
+      } catch {
+        res.status(400).json({ message: "Invalid Payoneer webhook JSON payload." });
+        return;
+      }
+
+      const state = loadStore();
+      const eventType = String(payload.event_type || payload.event || "").toUpperCase();
+      const data = payload.data ?? {};
+      const meta = data.metadata ?? {};
+      const txRef = String(
+        data.transaction_id || data.id || `PAYO_${crypto.randomBytes(4).toString("hex")}`
+      );
+
+      if (
+        eventType === "CHECKOUT.COMPLETED" ||
+        eventType === "PAYMENT.CHARGED" ||
+        eventType === "PAYMENT.SUCCEEDED"
+      ) {
+        if (
+          meta.kind === "AGREEMENT" &&
+          meta.agreementId &&
+          (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
+        ) {
+          const agr = state.agreements.find((a) => a.id === meta.agreementId);
+          if (
+            agr &&
+            applyAgreementInstallmentPayment(state, agr, meta.stage, "PAYONEER", txRef)
+          ) {
+            await executeAgreementPayout(state, agr);
+            saveStore(state);
+          }
+        } else if (meta.kind === "HACKATHON" && meta.hackathonId) {
+          const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
+          if (hack && applyHackathonFunding(state, hack, "PAYONEER", txRef)) {
+            saveStore(state);
+          }
+        }
+      } else if (
+        (eventType === "PAYEE.ACTIVATED" || eventType === "PAYEE.STATUS.UPDATED") &&
+        data.payee_id
+      ) {
+        let changed = false;
+        const impactedUsers = new Set<string>();
+        const active = String(data.status || "ACTIVE").toUpperCase() === "ACTIVE";
+        state.payoutAccounts.forEach((p) => {
+          if (p.payoneerPayeeId === data.payee_id) {
+            p.payoutsEnabled = active;
+            p.status = active ? "ENABLED" : "PENDING";
+            changed = true;
+            if (active) impactedUsers.add(p.userId);
+          }
+        });
+        for (const uid of impactedUsers) {
+          for (const agr of state.agreements) {
+            if (
+              agr.freelancerId === uid &&
+              (agr.payoutStatus === "HELD_NO_DESTINATION" || agr.payoutStatus === "FAILED")
+            ) {
+              await executeAgreementPayout(state, agr);
+            }
+          }
+          for (const hack of state.hackathons) {
+            if (
+              hack.sponsorEscrowStatus === "PAYOUT_HELD" &&
+              hack.entries.some((e) => e.participantUserId === uid)
+            ) {
+              await executeHackathonWinnerPayouts(state, hack);
+            }
+          }
+        }
+        if (changed) saveStore(state);
+      }
+
+      res.json({ received: true });
+    }
+  );
+
+  app.use(express.json({ limit: "256kb" }));
+  app.use("/api", (req, res, next) => {
+    if (
+      req.method === "POST" ||
+      req.method === "PUT" ||
+      req.method === "PATCH" ||
+      req.method === "DELETE"
+    ) {
+      rateLimitMutations(req, res, next);
+      return;
+    }
+    next();
+  });
+
+  function requireRole(
+    req: express.Request,
+    res: express.Response,
+    state: StoreState,
+    allowedRoles?: UserRole[]
+  ): UserAccount | null {
+    const user = resolveAuthenticatedUser(req, state);
+    if (!user) {
+      res.status(401).json({
+        message: "Authentication required. Sign in or unlock your workspace.",
+      });
+      return null;
+    }
+    if (allowedRoles && !allowedRoles.includes(user.role)) {
+      res.status(403).json({
+        message: "You do not have permission to perform this operation.",
+      });
+      return null;
+    }
+    return user;
+  }
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get("/api/marketplace/bootstrap", (req, res) => {
+    const state = loadStore();
+    const authUser = resolveAuthenticatedUser(req, state);
+
+    let effectiveUser: UserAccount;
+    let sessionToken: string | undefined;
+    let adminAuthenticated = false;
+
+    if (authUser) {
+      effectiveUser = authUser;
+      adminAuthenticated = authUser.role === "ADMIN";
+    } else {
+      const showcaseFreelancer = state.users.find(
+        (u) => u.id === SHOWCASE_PERSONA_IDS.FREELANCER && u.status !== "SUSPENDED"
+      );
+      effectiveUser =
+        showcaseFreelancer ??
+        state.users.find((u) => u.role === "FREELANCER" && u.status !== "SUSPENDED") ??
+        state.users[0];
+      sessionToken = issueSessionToken(effectiveUser);
+    }
+
+    const safeState = sanitizeStateForViewer(state, effectiveUser);
+
+    res.json({
+      ...safeState,
+      currentUser: effectiveUser,
+      currentUserId: effectiveUser.id,
+      sessionToken,
+      adminConfigured: isAdminConfigured(),
+      adminAuthenticated,
+    });
+  });
+
+  // Auth
+  app.post("/api/auth/switch-role", rateLimitAuth, (req, res) => {
+    const { role } = req.body as { role?: UserRole };
+    if (role === "ADMIN") {
+      res.status(403).json({
+        message: "Admin Operations requires operator passcode verification.",
+      });
+      return;
+    }
+    if (
+      role !== "FREELANCER" &&
+      role !== "COMPANY" &&
+      role !== "INDIVIDUAL_CLIENT"
+    ) {
+      res.status(400).json({ message: "Invalid workspace role." });
+      return;
+    }
+    const state = loadStore();
+    const showcaseId = SHOWCASE_PERSONA_IDS[role];
+    const match = state.users.find((u) => u.id === showcaseId && u.role === role);
+    if (!match) {
+      res.status(404).json({ message: "Workspace account not found" });
+      return;
+    }
+    if (match.status === "SUSPENDED") {
+      res.status(403).json({ message: "This account is suspended by Operations." });
+      return;
+    }
+    const token = issueSessionToken(match);
+    res.json({ user: match, token });
+  });
+
+  app.post("/api/auth/admin-claim", rateLimitAdminAuth, (req, res) => {
+    if (isAdminConfigured()) {
+      res.status(409).json({
+        message: "Admin security credential is already configured. Please unlock with your passcode.",
+      });
+      return;
+    }
+    const { passcode } = req.body as { passcode?: string };
+    if (!passcode || typeof passcode !== "string" || passcode.trim().length < 8 || passcode.trim().length > 128) {
+      res.status(400).json({
+        message: "Choose an Admin security passcode of 8 to 128 characters.",
+      });
+      return;
+    }
+    const state = loadStore();
+    const adminUser = state.users.find((u) => u.role === "ADMIN");
+    if (!adminUser) {
+      res.status(404).json({ message: "Admin operator account not found." });
+      return;
+    }
+    const secrets = loadAuthSecrets();
+    secrets.adminCredentialHash = hashSecret(passcode.trim());
+    const nextTv = (secrets.tokenVersions[adminUser.id] ?? 1) + 1;
+    secrets.tokenVersions[adminUser.id] = nextTv;
+    saveAuthSecrets(secrets);
+
+    const token = issueSessionToken(adminUser, nextTv);
+    addNotification(
+      state,
+      "Admin security credential initialized",
+      "Operator passcode configured and verified for Admin Operations.",
+      "SYSTEM"
+    );
+    saveStore(state);
+    res.status(201).json({ user: adminUser, token, adminConfigured: true });
+  });
+
+  app.post("/api/auth/admin-login", rateLimitAdminAuth, (req, res) => {
+    if (!isAdminConfigured()) {
+      res.status(409).json({
+        message: "Admin passcode has not been initialized yet. Complete first-run setup.",
+      });
+      return;
+    }
+    const { passcode } = req.body as { passcode?: string };
+    if (!passcode || typeof passcode !== "string" || passcode.length > 128) {
+      res.status(400).json({ message: "Admin passcode is required." });
+      return;
+    }
+    if (!verifyAdminPasscode(passcode.trim())) {
+      res.status(401).json({ message: "Invalid Admin security passcode." });
+      return;
+    }
+    const state = loadStore();
+    const adminUser = state.users.find((u) => u.role === "ADMIN");
+    if (!adminUser) {
+      res.status(404).json({ message: "Admin operator account not found." });
+      return;
+    }
+    const token = issueSessionToken(adminUser);
+    res.json({ user: adminUser, token, adminConfigured: true });
+  });
+
+  app.post("/api/auth/admin-logout", (req, res) => {
+    const state = loadStore();
+    const adminUser = requireRole(req, res, state, ["ADMIN"]);
+    if (!adminUser) return;
+    bumpTokenVersion(adminUser.id);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/auth/login", rateLimitAuth, (req, res) => {
+    const { email, password, role } = req.body as {
+      email?: string;
+      password?: string;
+      role?: UserRole;
+    };
+    if (role !== undefined) {
+      res.status(403).json({
+        message: "Direct role login is disabled. Sign in with email and password or use Quick Workspace Access.",
+      });
+      return;
+    }
+
+    const normalized = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (!normalized || !isValidEmail(normalized)) {
+      res.status(400).json({ message: "Please enter a valid email address." });
+      return;
+    }
+    if (!password || typeof password !== "string" || password.length > 128) {
+      res.status(400).json({ message: "Password is required." });
+      return;
+    }
+
+    const state = loadStore();
+    const user = state.users.find((u) => u.email.toLowerCase() === normalized);
+    if (!user) {
+      res.status(401).json({ message: "Invalid email or password." });
+      return;
+    }
+    if (user.role === "ADMIN") {
+      res.status(403).json({
+        message: "Administrator sign-in must be verified via the Admin security gate at /admin.",
+      });
+      return;
+    }
+    if (user.status === "SUSPENDED") {
+      res.status(403).json({
+        message: "This account is currently suspended by Operations.",
+      });
+      return;
+    }
+
+    const secrets = loadAuthSecrets();
+    const storedHash = secrets.userPasswordHashes[user.id];
+    if (!storedHash || !verifySecret(password, storedHash)) {
+      res.status(401).json({
+        message:
+          storedHash
+            ? "Invalid email or password."
+            : "No password configured for this showcase persona yet. Use Quick Workspace Access on the right or register an account.",
+      });
+      return;
+    }
+
+    const token = issueSessionToken(user);
+    res.json({ user, token });
+  });
+
+  app.post("/api/auth/forgot-password", rateLimitAuth, (req, res) => {
+    const emailRaw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    if (!emailRaw || !isValidEmail(emailRaw)) {
+      res.status(400).json({ message: "Valid email address is required." });
+      return;
+    }
+    const state = loadStore();
+    const user = state.users.find(
+      (u) => u.email.toLowerCase() === emailRaw && u.role !== "ADMIN" && u.status !== "SUSPENDED"
+    );
+    if (user) {
+      const secrets = loadAuthSecrets();
+      const now = Date.now();
+      for (const [k, rec] of Object.entries(secrets.passwordResetTokens)) {
+        if (rec.expiresAt <= now) delete secrets.passwordResetTokens[k];
+      }
+      const rawToken = crypto.randomBytes(24).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      secrets.passwordResetTokens[tokenHash] = {
+        userId: user.id,
+        expiresAt: now + 15 * 60_000,
+      };
+      saveAuthSecrets(secrets);
+    }
+    res.json({
+      ok: true,
+      message: "If an eligible account exists for that email, a reset request has been processed.",
+    });
+  });
+
+  app.post("/api/auth/reset-password", rateLimitAuth, (req, res) => {
+    const { password, resetToken } = req.body as {
+      password?: string;
+      resetToken?: string;
+    };
+    if (!password || typeof password !== "string" || password.length < 8 || password.length > 128) {
+      res.status(400).json({ message: "Password must be 8 to 128 characters." });
+      return;
+    }
+
+    const state = loadStore();
+    const secrets = loadAuthSecrets();
+    let targetUser: UserAccount | undefined;
+
+    if (typeof resetToken === "string" && resetToken.trim().length > 0) {
+      const tokenHash = crypto.createHash("sha256").update(resetToken.trim()).digest("hex");
+      const record = secrets.passwordResetTokens[tokenHash];
+      if (!record || record.expiresAt <= Date.now()) {
+        res.status(401).json({ message: "Invalid or expired password reset token." });
+        return;
+      }
+      targetUser = state.users.find(
+        (u) => u.id === record.userId && u.role !== "ADMIN" && u.status !== "SUSPENDED"
+      );
+      delete secrets.passwordResetTokens[tokenHash];
+    } else {
+      const caller = resolveAuthenticatedUser(req, state);
+      if (!caller) {
+        res.status(401).json({
+          message: "Sign in to your account or provide a valid password reset token.",
+        });
+        return;
+      }
+      if (caller.role === "ADMIN") {
+        res.status(403).json({
+          message: "Admin operator passcodes cannot be changed via this endpoint.",
+        });
+        return;
+      }
+      targetUser = caller;
+    }
+
+    if (!targetUser) {
+      res.status(404).json({ message: "Target account not found." });
+      return;
+    }
+
+    secrets.userPasswordHashes[targetUser.id] = hashSecret(password);
+    const nextTv = (secrets.tokenVersions[targetUser.id] ?? 1) + 1;
+    secrets.tokenVersions[targetUser.id] = nextTv;
+    saveAuthSecrets(secrets);
+
+    addNotification(
+      state,
+      "Account password updated",
+      "Your ZENTRIX account credentials were updated successfully.",
+      "SYSTEM"
+    );
+    saveStore(state);
+    const newToken = issueSessionToken(targetUser, nextTv);
+    res.json({ ok: true, token: newToken });
+  });
+
+  app.post("/api/auth/verify-email", (req, res) => {
+    const state = loadStore();
+    const caller = resolveAuthenticatedUser(req, state);
+    if (!caller) {
+      res.status(401).json({ message: "Authentication required." });
+      return;
+    }
+    caller.emailVerified = true;
+    addNotification(
+      state,
+      "Email verified",
+      `${caller.email} is verified for contracts and payouts.`,
+      "SYSTEM"
+    );
+    saveStore(state);
+    res.json({ ok: true, user: caller });
+  });
+
+  app.post("/api/auth/register", rateLimitAuth, (req, res) => {
+    const { firstName, lastName, email, role, organizationName, password } = req.body as {
+      firstName?: string;
+      lastName?: string;
+      email?: string;
+      role?: UserRole;
+      organizationName?: string;
+      password?: string;
+    };
+    const fName = cleanText(firstName, 60);
+    const lName = cleanText(lastName, 60);
+    const normalizedEmail = cleanText(email, 254).toLowerCase();
+
+    if (!fName || !lName || !normalizedEmail || !role) {
+      res
+        .status(400)
+        .json({ message: "First name, last name, email, and role are required." });
+      return;
+    }
+    if (!isValidEmail(normalizedEmail)) {
+      res.status(400).json({ message: "Please provide a valid email address." });
+      return;
+    }
+    if (role === "ADMIN") {
+      res.status(403).json({
+        message: "Administrator accounts cannot be created via public registration.",
+      });
+      return;
+    }
+    if (role !== "FREELANCER" && role !== "COMPANY" && role !== "INDIVIDUAL_CLIENT") {
+      res.status(400).json({ message: "Unsupported account role." });
+      return;
+    }
+    if (!password || typeof password !== "string" || password.length < 8 || password.length > 128) {
+      res.status(400).json({ message: "Password must be 8 to 128 characters." });
+      return;
+    }
+
+    const state = loadStore();
+    const existing = state.users.find(
+      (u) => u.email.toLowerCase() === normalizedEmail
+    );
+    if (existing) {
+      res.status(409).json({
+        message: "An account with this email already exists. Please sign in instead.",
+      });
+      return;
+    }
+
+    let orgId: string | undefined;
+    let orgName: string | undefined;
+    if (role === "COMPANY") {
+      orgName = cleanText(organizationName, 100) || `${fName} Labs`;
+      orgId = `org_${crypto.randomBytes(3).toString("hex")}`;
+      state.companies.unshift({
+        id: orgId,
+        name: orgName,
+        slug: orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        industry: "Software & Technology",
+        size: "10-50 employees",
+        headquarters: "Remote",
+        website: "https://zentrix.dev",
+        verified: false,
+        verificationStatus: "PENDING",
+        hiringStatus: "ACTIVELY_HIRING",
+        summary: `Technology organization managed by ${fName} ${lName}.`,
+        hiringPreferences: ["Clear milestone scopes", "40/60 escrow agreements"],
+        preferredArrangement: "REMOTE",
+        typicalBudgetRange: "$3,000 - $12,000",
+        responseTimeHours: 12,
+        openRolesCount: 0,
+        reviews: [],
+      });
+    }
+
+    const newUser: UserAccount = {
+      id: `user_${crypto.randomBytes(4).toString("hex")}`,
+      firstName: fName,
+      lastName: lName,
+      email: normalizedEmail,
+      role,
+      emailVerified: true,
+      status: "ACTIVE",
+      organizationId: orgId,
+      organizationName: orgName,
+    };
+    state.users.push(newUser);
+    const secrets = loadAuthSecrets();
+    secrets.userPasswordHashes[newUser.id] = hashSecret(password);
+    secrets.tokenVersions[newUser.id] = 1;
+    saveAuthSecrets(secrets);
+
+    saveStore(state);
+    const token = issueSessionToken(newUser, 1);
+    res.status(201).json({ user: newUser, token });
+  });
+
+  // Notifications
+  app.post("/api/notifications/mark-read", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    state.notifications.forEach((n) => {
+      n.read = true;
+    });
+    saveStore(state);
+    res.json({
+      notifications: sanitizeNotificationsForViewer(state.notifications, user.role),
+    });
+  });
+
+  // Jobs
+  app.get("/api/jobs", (req, res) => {
+    const state = loadStore();
+    const q = String(req.query.search ?? "").trim().toLowerCase();
+    const employmentType = String(req.query.employmentType ?? "").trim();
+    const arrangement = String(req.query.arrangement ?? "").trim();
+
+    const filtered = state.jobs.filter((job) => {
+      if (job.status !== "PUBLISHED") return false;
+      if (employmentType && job.employmentType !== employmentType) return false;
+      if (arrangement && job.workArrangement !== arrangement) return false;
+      if (q) {
+        const hay = [
+          job.title,
+          job.summary,
+          job.discipline,
+          job.organizationName ?? "",
+          job.clientName ?? "",
+          ...job.requiredSkills,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    res.json({ data: filtered });
+  });
+
+  app.post("/api/jobs", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const body = req.body as Partial<JobListing>;
+    const cleanTitle = cleanText(body.title, 140);
+    const cleanSummary = cleanText(body.summary, 2000);
+    if (!cleanTitle || !cleanSummary) {
+      res.status(400).json({ message: "Title and summary are required." });
+      return;
+    }
+    const minB = Number(body.minimumBudget ?? 3500);
+    const maxB = Number(body.maximumBudget ?? Math.max(minB, 6000));
+    const days = Number(body.deadlineDays ?? 21);
+    if (!Number.isFinite(minB) || !Number.isFinite(maxB) || minB < 100 || maxB > 1_000_000 || maxB < minB) {
+      res.status(400).json({ message: "Provide valid project budgets ($100 - $1,000,000)." });
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1 || days > 365) {
+      res.status(400).json({ message: "Deadline must be between 1 and 365 days." });
+      return;
+    }
+
+    const isCompany = user.role === "COMPANY";
+    const org = isCompany && user.organizationId
+      ? state.companies.find((c) => c.id === user.organizationId)
+      : undefined;
+    if (isCompany && !org) {
+      res.status(403).json({ message: "Company account is missing an active organization." });
+      return;
+    }
+
+    const newJob: JobListing = {
+      id: `job_${crypto.randomBytes(4).toString("hex")}`,
+      slug: cleanTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, ""),
+      title: cleanTitle,
+      summary: cleanSummary,
+      description: cleanText(body.description, 5000) || cleanSummary,
+      discipline: cleanText(body.discipline, 80) || "Software Engineering",
+      employmentType: body.employmentType || "CONTRACT",
+      workArrangement: body.workArrangement || "REMOTE",
+      experienceLevel: body.experienceLevel || "SENIOR",
+      location: cleanText(body.location, 80) || "Remote",
+      minimumBudget: Math.round(minB),
+      maximumBudget: Math.round(maxB),
+      currency: "USD",
+      salaryPeriod: body.salaryPeriod || "FIXED_PROJECT",
+      status: "PUBLISHED",
+      requiredSkills:
+        Array.isArray(body.requiredSkills) && body.requiredSkills.length > 0
+          ? body.requiredSkills.map((s) => cleanText(s, 40)).filter(Boolean).slice(0, 12)
+          : ["TypeScript", "React"],
+      ownerType: isCompany ? "COMPANY" : "INDIVIDUAL_CLIENT",
+      organizationId: org?.id,
+      organizationName: org?.name,
+      organizationVerified: org?.verified ?? false,
+      clientUserId: isCompany ? undefined : user.id,
+      clientName: isCompany ? undefined : `${user.firstName} ${user.lastName}`,
+      deadlineDays: Math.round(days),
+      publishedAt: new Date().toISOString(),
+      applicationsCount: 0,
+    };
+
+    state.jobs.unshift(newJob);
+    if (org) org.openRolesCount += 1;
+    saveStore(state);
+    res.status(201).json({ job: newJob });
+  });
+
+  app.patch("/api/jobs/:jobId/status", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const job = state.jobs.find((j) => j.id === req.params.jobId);
+    if (!job) {
+      res.status(404).json({ message: "Job not found" });
+      return;
+    }
+    const isOwner =
+      user.role === "ADMIN" ||
+      isOrgOwner(user, job.organizationId) ||
+      Boolean(job.clientUserId && job.clientUserId === user.id);
+    if (!isOwner) {
+      res.status(403).json({ message: "You can only update your own job postings." });
+      return;
+    }
+    const nextStatus = req.body?.status;
+    if (nextStatus !== "PUBLISHED" && nextStatus !== "PAUSED" && nextStatus !== "CLOSED") {
+      res.status(400).json({ message: "Invalid job status." });
+      return;
+    }
+    job.status = nextStatus;
+    if (job.organizationId) {
+      const org = state.companies.find((c) => c.id === job.organizationId);
+      if (org) {
+        org.openRolesCount = state.jobs.filter(
+          (j) => j.organizationId === org.id && j.status === "PUBLISHED"
+        ).length;
+      }
+    }
+    saveStore(state);
+    res.json({ job });
+  });
+
+  app.post("/api/bookmarks/toggle", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state)) return;
+    const { jobId } = req.body as { jobId?: string };
+    if (typeof jobId !== "string" || !state.jobs.some((j) => j.id === jobId)) {
+      res.status(400).json({ message: "Valid jobId is required." });
+      return;
+    }
+    if (state.bookmarks.includes(jobId)) {
+      state.bookmarks = state.bookmarks.filter((id) => id !== jobId);
+    } else {
+      state.bookmarks.push(jobId);
+    }
+    saveStore(state);
+    res.json({ bookmarks: state.bookmarks });
+  });
+
+  app.post("/api/jobs/:jobId/apply", (req, res) => {
+    const state = loadStore();
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const job = state.jobs.find((j) => j.id === req.params.jobId);
+    if (!job || job.status !== "PUBLISHED") {
+      res.status(404).json({ message: "Published opportunity not found" });
+      return;
+    }
+
+    const existing = state.applications.find(
+      (a) =>
+        a.jobId === job.id &&
+        a.freelancerId === freelancer.id &&
+        a.status !== "WITHDRAWN"
+    );
+    if (existing) {
+      res
+        .status(409)
+        .json({ message: "You already have an active application for this role." });
+      return;
+    }
+
+    const { proposedRate, estimatedDays, coverNote } = req.body as {
+      proposedRate?: number;
+      estimatedDays?: number;
+      coverNote?: string;
+    };
+    const cleanNote = cleanText(coverNote, 3000);
+    if (!cleanNote) {
+      res.status(400).json({ message: "Please include a short proposal note." });
+      return;
+    }
+    const rateNum = proposedRate !== undefined ? Number(proposedRate) : job.minimumBudget;
+    const daysNum = estimatedDays !== undefined ? Number(estimatedDays) : job.deadlineDays;
+    if (!Number.isFinite(rateNum) || rateNum < 100 || rateNum > 1_000_000) {
+      res.status(400).json({ message: "Proposed rate must be between $100 and $1,000,000." });
+      return;
+    }
+    if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 365) {
+      res.status(400).json({ message: "Estimated timeline must be between 1 and 365 days." });
+      return;
+    }
+
+    const appItem = {
+      id: `app_${crypto.randomBytes(4).toString("hex")}`,
+      jobId: job.id,
+      jobTitle: job.title,
+      ownerType: job.ownerType,
+      ownerName: job.organizationName || job.clientName || "ZENTRIX Client",
+      organizationId: job.organizationId,
+      clientUserId: job.clientUserId,
+      freelancerId: freelancer.id,
+      freelancerName: `${freelancer.firstName} ${freelancer.lastName}`,
+      freelancerEmail: freelancer.email,
+      freelancerHeadline: state.freelancerProfile.headline,
+      proposedRate: Math.round(rateNum),
+      currency: job.currency,
+      estimatedDays: Math.round(daysNum),
+      coverNote: cleanNote,
+      status: "PENDING" as ApplicationStatus,
+      submittedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    state.applications.unshift(appItem);
+    job.applicationsCount += 1;
+    saveStore(state);
+    res.status(201).json({ application: appItem });
+  });
+
+  app.patch("/api/applications/:applicationId/status", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const appItem = state.applications.find(
+      (a) => a.id === req.params.applicationId
+    );
+    if (!appItem) {
+      res.status(404).json({ message: "Application not found" });
+      return;
+    }
+    if (!isAgreementClientOwner(user, appItem)) {
+      res.status(403).json({ message: "You do not own this application." });
+      return;
+    }
+    const status = req.body.status as ApplicationStatus;
+    const allowedStatuses: ApplicationStatus[] = [
+      "PENDING",
+      "UNDER_REVIEW",
+      "SHORTLISTED",
+      "INTERVIEW",
+      "ACCEPTED",
+      "REJECTED",
+      "WITHDRAWN",
+    ];
+    if (!allowedStatuses.includes(status)) {
+      res.status(400).json({ message: "Invalid application status." });
+      return;
+    }
+    appItem.status = status;
+    appItem.updatedAt = new Date().toISOString();
+
+    let agreement: ProjectAgreement | null = null;
+    if (status === "ACCEPTED") {
+      agreement = createAgreementForApplication(state, appItem.id);
+    }
+
+    saveStore(state);
+    res.json({
+      application: appItem,
+      agreement: agreement ? sanitizeAgreementForViewer(agreement, user.role) : null,
+    });
+  });
+
+  // Agreements, Checkout (40% Upfront / 60% Completion), Delivery & Payouts
+  app.post("/api/agreements/:agreementId/confirm", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    const party = req.body.party as "CLIENT" | "FREELANCER";
+    if (party !== "CLIENT" && party !== "FREELANCER") {
+      res.status(400).json({ message: "Invalid confirmation party." });
+      return;
+    }
+    const isClientOwner = isAgreementClientOwner(user, agr);
+    const isFreelancerOwner = user.role === "ADMIN" || agr.freelancerId === user.id;
+
+    if (party === "CLIENT" && !isClientOwner) {
+      res.status(403).json({ message: "Only the hiring client or organization can confirm as client." });
+      return;
+    }
+    if (party === "FREELANCER" && !isFreelancerOwner) {
+      res.status(403).json({ message: "Only the contracted freelancer can confirm as freelancer." });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (party === "CLIENT") agr.clientConfirmedAt = now;
+    if (party === "FREELANCER") agr.freelancerConfirmedAt = now;
+
+    if (
+      agr.clientConfirmedAt &&
+      agr.freelancerConfirmedAt &&
+      agr.status === "PENDING_CONFIRMATION"
+    ) {
+      agr.status = "ACTIVE";
+      if (agr.deliveryStatus === "NOT_STARTED") {
+        agr.deliveryStatus = "IN_PROGRESS";
+      }
+    }
+    saveStore(state);
+    res.json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
+  });
+
+  app.post("/api/agreements/:agreementId/checkout", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    if (!isAgreementClientOwner(user, agr)) {
+      res.status(403).json({ message: "Only the hiring party can fund this agreement." });
+      return;
+    }
+    const { stage, provider, returnPath } = req.body as {
+      stage: "UPFRONT_40" | "COMPLETION_60";
+      provider: PaymentProvider;
+      returnPath?: string;
+    };
+    if (stage !== "UPFRONT_40" && stage !== "COMPLETION_60") {
+      res.status(400).json({ message: "Invalid payment stage." });
+      return;
+    }
+    if (
+      provider !== undefined &&
+      provider !== "STRIPE" &&
+      provider !== "PAYPAL" &&
+      provider !== "PAYONEER"
+    ) {
+      res.status(400).json({ message: "Unsupported payment provider." });
+      return;
+    }
+    if (agr.status !== "ACTIVE") {
+      res.status(400).json({ message: "Both parties must confirm an active agreement first." });
+      return;
+    }
+    if (stage === "COMPLETION_60" && agr.deliveryStatus !== "APPROVED") {
+      res.status(400).json({
+        message: "Approve project delivery before releasing the 60% completion payment.",
+      });
+      return;
+    }
+
+    const installment = agr.installments.find((i) => i.stage === stage);
+    if (!installment) {
+      res.status(404).json({ message: "Installment not found" });
+      return;
+    }
+    if (installment.paidAt) {
+      res.status(409).json({ message: "This milestone installment has already been paid." });
+      return;
+    }
+
+    const chosenProvider = provider || "STRIPE";
+    const safeReturn = sanitizeReturnPath(
+      returnPath,
+      user.role === "INDIVIDUAL_CLIENT" ? "/client" : "/company"
+    );
+    const sep = safeReturn.includes("?") ? "&" : "?";
+    const baseUrl = resolveAppBaseUrl(req);
+
+    if (chosenProvider === "STRIPE" && isStripeConfigured()) {
+      try {
+        const session = await createStripeCheckoutSession({
+          amountUsd: installment.amount,
+          currency: agr.currency,
+          title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+          description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+          successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
+          metadata: {
+            kind: "AGREEMENT",
+            agreementId: agr.id,
+            stage,
+            payerUserId: user.id,
+          },
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: session.checkoutUrl,
+          referenceId: session.sessionId,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYPAL" && isPayPalConfigured()) {
+      try {
+        const order = await createPayPalOrder({
+          amountUsd: installment.amount,
+          currency: agr.currency,
+          description: `ZENTRIX Escrow: ${agr.jobTitle}`,
+          customId: `agr:${agr.id}:${stage}`,
+          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
+          settingMode: state.platformSettings.paypalMode,
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: order.approveUrl,
+          referenceId: order.orderId,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYONEER" && isPayoneerConfigured()) {
+      try {
+        const checkout = await createPayoneerCheckoutSession({
+          amountUsd: installment.amount,
+          currency: agr.currency,
+          title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+          description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+          referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
+          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
+          notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
+          metadata: {
+            kind: "AGREEMENT",
+            agreementId: agr.id,
+            stage,
+            payerUserId: user.id,
+          },
+          settingMode: state.platformSettings.payoneerMode,
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: checkout.checkoutUrl,
+          referenceId: checkout.sessionId,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message:
+            err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+        });
+        return;
+      }
+    }
+
+    const txRef =
+      chosenProvider === "STRIPE"
+        ? `cs_test_${crypto.randomBytes(4).toString("hex")}`
+        : chosenProvider === "PAYONEER"
+          ? `PAYO_${crypto.randomBytes(4).toString("hex").toUpperCase()}`
+          : `PAYPAL_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+
+    applyAgreementInstallmentPayment(state, agr, stage, chosenProvider, txRef);
+    await executeAgreementPayout(state, agr);
+    saveStore(state);
+    res.json({
+      mode: "SANDBOX",
+      referenceId: txRef,
+      agreement: sanitizeAgreementForViewer(agr, user.role),
+    });
+  });
+
+  app.post("/api/payments/confirm", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const { provider, sessionId, orderId } = req.body as {
+      provider?: PaymentProvider;
+      sessionId?: string;
+      orderId?: string;
+    };
+
+    if (provider === "STRIPE") {
+      if (!isStripeConfigured()) {
+        res.status(400).json({ message: "Stripe live keys are not configured." });
+        return;
+      }
+      if (!sessionId || typeof sessionId !== "string" || !sessionId.startsWith("cs_")) {
+        res.status(400).json({ message: "Valid Stripe checkout session ID is required." });
+        return;
+      }
+      let session;
+      try {
+        session = await retrieveStripeCheckoutSession(sessionId);
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not verify Stripe session.",
+        });
+        return;
+      }
+      if (!session.paid) {
+        res.status(402).json({
+          message: "Stripe checkout has not completed payment yet. Complete checkout first.",
+        });
+        return;
+      }
+      const meta = session.metadata;
+      if (
+        meta.kind === "AGREEMENT" &&
+        meta.agreementId &&
+        (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
+      ) {
+        const agr = state.agreements.find((a) => a.id === meta.agreementId);
+        if (!agr) {
+          res.status(404).json({ message: "Agreement not found." });
+          return;
+        }
+        if (!isAgreementClientOwner(user, agr)) {
+          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
+          return;
+        }
+        applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", session.id);
+        await executeAgreementPayout(state, agr);
+        saveStore(state);
+        res.json({
+          referenceId: session.id,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      }
+      if (meta.kind === "HACKATHON" && meta.hackathonId) {
+        const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
+        if (!hack) {
+          res.status(404).json({ message: "Hackathon not found." });
+          return;
+        }
+        if (
+          user.role === "COMPANY" &&
+          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
+        ) {
+          res.status(403).json({ message: "Only the sponsoring organization can confirm this deposit." });
+          return;
+        }
+        applyHackathonFunding(state, hack, "STRIPE", session.id);
+        saveStore(state);
+        res.json({
+          referenceId: session.id,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      }
+      res.status(400).json({ message: "Unrecognized Stripe session metadata." });
+      return;
+    }
+
+    if (provider === "PAYPAL") {
+      if (!isPayPalConfigured()) {
+        res.status(400).json({ message: "PayPal live credentials are not configured." });
+        return;
+      }
+      if (!orderId || typeof orderId !== "string" || orderId.trim().length < 6) {
+        res.status(400).json({ message: "Valid PayPal order ID is required." });
+        return;
+      }
+      let capture;
+      try {
+        capture = await capturePayPalOrder({
+          orderId: orderId.trim(),
+          settingMode: state.platformSettings.paypalMode,
+        });
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not capture PayPal order.",
+        });
+        return;
+      }
+      if (!capture.completed) {
+        res.status(402).json({
+          message: "PayPal order has not been approved yet. Complete approval in PayPal first.",
+        });
+        return;
+      }
+      if (capture.customId.startsWith("agr:")) {
+        const [, agreementId, rawStage] = capture.customId.split(":");
+        const agr = state.agreements.find((a) => a.id === agreementId);
+        if (!agr) {
+          res.status(404).json({ message: "Agreement not found." });
+          return;
+        }
+        if (!isAgreementClientOwner(user, agr)) {
+          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
+          return;
+        }
+        const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
+        applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", capture.captureId);
+        await executeAgreementPayout(state, agr);
+        saveStore(state);
+        res.json({
+          referenceId: capture.captureId,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      }
+      if (capture.customId.startsWith("hack:")) {
+        const [, hackathonId] = capture.customId.split(":");
+        const hack = state.hackathons.find((h) => h.id === hackathonId);
+        if (!hack) {
+          res.status(404).json({ message: "Hackathon not found." });
+          return;
+        }
+        if (
+          user.role === "COMPANY" &&
+          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
+        ) {
+          res.status(403).json({ message: "Only the sponsoring organization can confirm this deposit." });
+          return;
+        }
+        applyHackathonFunding(state, hack, "PAYPAL", capture.captureId);
+        saveStore(state);
+        res.json({
+          referenceId: capture.captureId,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      }
+      res.status(400).json({ message: "Unrecognized PayPal order reference." });
+      return;
+    }
+
+    if (provider === "PAYONEER") {
+      if (!isPayoneerConfigured()) {
+        res.status(400).json({ message: "Payoneer live credentials are not configured." });
+        return;
+      }
+      if (!sessionId || typeof sessionId !== "string" || sessionId.trim().length < 4) {
+        res.status(400).json({ message: "Valid Payoneer checkout session ID is required." });
+        return;
+      }
+      let checkout;
+      try {
+        checkout = await retrievePayoneerCheckoutSession({
+          sessionId: sessionId.trim(),
+          settingMode: state.platformSettings.payoneerMode,
+        });
+      } catch (err) {
+        res.status(502).json({
+          message:
+            err instanceof Error ? err.message : "Could not verify Payoneer session.",
+        });
+        return;
+      }
+      if (!checkout.paid) {
+        res.status(402).json({
+          message:
+            "Payoneer checkout has not completed payment yet. Complete checkout first.",
+        });
+        return;
+      }
+      const meta = checkout.metadata;
+      if (
+        meta.kind === "AGREEMENT" &&
+        meta.agreementId &&
+        (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
+      ) {
+        const agr = state.agreements.find((a) => a.id === meta.agreementId);
+        if (!agr) {
+          res.status(404).json({ message: "Agreement not found." });
+          return;
+        }
+        if (!isAgreementClientOwner(user, agr)) {
+          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
+          return;
+        }
+        applyAgreementInstallmentPayment(
+          state,
+          agr,
+          meta.stage,
+          "PAYONEER",
+          checkout.transactionRef
+        );
+        await executeAgreementPayout(state, agr);
+        saveStore(state);
+        res.json({
+          referenceId: checkout.transactionRef,
+          agreement: sanitizeAgreementForViewer(agr, user.role),
+        });
+        return;
+      }
+      if (meta.kind === "HACKATHON" && meta.hackathonId) {
+        const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
+        if (!hack) {
+          res.status(404).json({ message: "Hackathon not found." });
+          return;
+        }
+        if (
+          user.role === "COMPANY" &&
+          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
+        ) {
+          res.status(403).json({
+            message: "Only the sponsoring organization can confirm this deposit.",
+          });
+          return;
+        }
+        applyHackathonFunding(state, hack, "PAYONEER", checkout.transactionRef);
+        saveStore(state);
+        res.json({
+          referenceId: checkout.transactionRef,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      }
+      res.status(400).json({ message: "Unrecognized Payoneer session metadata." });
+      return;
+    }
+
+    res.status(400).json({ message: "Unsupported payment provider." });
+  });
+
+  app.post("/api/agreements/:agreementId/deliver", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "ADMIN"]);
+    if (!user) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    if (user.role !== "ADMIN" && agr.freelancerId !== user.id) {
+      res.status(403).json({ message: "Only the assigned freelancer can submit delivery." });
+      return;
+    }
+    if (agr.status !== "ACTIVE" || agr.deliveryStatus === "APPROVED") {
+      res.status(400).json({ message: "Deliverables can only be submitted on active, unapproved agreements." });
+      return;
+    }
+    const { message, artifactUrl } = req.body as {
+      message?: string;
+      artifactUrl?: string;
+    };
+    const cleanMsg = cleanText(message, 4000);
+    if (!cleanMsg) {
+      res.status(400).json({ message: "Delivery summary is required." });
+      return;
+    }
+    if (artifactUrl?.trim() && !isSafeHttpUrl(artifactUrl)) {
+      res.status(400).json({ message: "Artifact URL must be a valid public http/https link." });
+      return;
+    }
+    const submission = {
+      id: `sub_${crypto.randomBytes(4).toString("hex")}`,
+      version: agr.submissions.length + 1,
+      message: cleanMsg,
+      artifactUrl: artifactUrl?.trim() || "https://github.com/vellian-arch/zentrix",
+      status: "SUBMITTED" as const,
+      reviewNotes: null,
+      submittedBy: agr.freelancerName,
+      submittedAt: new Date().toISOString(),
+      reviewedAt: null,
+    };
+    agr.submissions.unshift(submission);
+    agr.deliveryStatus = "SUBMITTED";
+    addNotification(
+      state,
+      `Deliverable v${submission.version} submitted`,
+      `${agr.freelancerName} submitted work for ${agr.jobTitle}.`,
+      "DELIVERY"
+    );
+    saveStore(state);
+    res.status(201).json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
+  });
+
+  app.post("/api/agreements/:agreementId/review", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    if (!isAgreementClientOwner(user, agr)) {
+      res.status(403).json({ message: "Only the hiring party can review deliverables." });
+      return;
+    }
+    if (agr.status !== "ACTIVE" || agr.deliveryStatus !== "SUBMITTED") {
+      res.status(400).json({ message: "A pending submitted deliverable is required for review." });
+      return;
+    }
+    const { decision, reviewNotes } = req.body as {
+      decision: "APPROVED" | "REVISION_REQUESTED";
+      reviewNotes?: string;
+    };
+    if (decision !== "APPROVED" && decision !== "REVISION_REQUESTED") {
+      res.status(400).json({ message: "Invalid review decision." });
+      return;
+    }
+    const latest = agr.submissions[0];
+    if (latest) {
+      latest.status = decision;
+      latest.reviewNotes = cleanText(reviewNotes, 2000) || null;
+      latest.reviewedAt = new Date().toISOString();
+    }
+    agr.deliveryStatus = decision;
+    addNotification(
+      state,
+      decision === "APPROVED" ? "Deliverable approved" : "Revision requested",
+      `${agr.ownerName} marked ${agr.jobTitle} as ${decision.toLowerCase().replace("_", " ")}.`,
+      "DELIVERY"
+    );
+    saveStore(state);
+    res.json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
+  });
+
+  // Disputes & Refunds
+  app.post("/api/agreements/:agreementId/disputes", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    const isParticipant =
+      user.role === "ADMIN" ||
+      agr.freelancerId === user.id ||
+      isAgreementClientOwner(user, agr);
+    if (!isParticipant) {
+      res.status(403).json({ message: "Only agreement participants can open a dispute." });
+      return;
+    }
+    if (agr.status === "DISPUTED" || agr.status === "REFUNDED" || agr.status === "COMPLETED") {
+      res.status(400).json({ message: "A dispute cannot be opened on an already disputed, refunded, or completed agreement." });
+      return;
+    }
+    const { reason, requestedAction, evidenceUrl } = req.body as {
+      reason?: string;
+      requestedAction?: "REFUND" | "RELEASE_PAYOUT" | "PARTIAL_SPLIT";
+      evidenceUrl?: string;
+    };
+    const cleanReason = cleanText(reason, 3000);
+    if (!cleanReason) {
+      res.status(400).json({ message: "Please describe the dispute or refund reason." });
+      return;
+    }
+    const cleanReasonText = cleanReason;
+    if (evidenceUrl?.trim() && !isSafeHttpUrl(evidenceUrl)) {
+      res.status(400).json({ message: "Evidence URL must be a valid public http/https link." });
+      return;
+    }
+    const paidSum = agr.installments
+      .filter((i) => i.paidAt)
+      .reduce((sum, i) => sum + i.amount, 0);
+
+    const dispute: PaymentDispute = {
+      id: `disp_${crypto.randomBytes(3).toString("hex")}`,
+      agreementId: agr.id,
+      jobTitle: agr.jobTitle,
+      openedByName: `${user.firstName} ${user.lastName}`,
+      openedByRole: user.role,
+      reason: cleanReasonText,
+      requestedAction: requestedAction || "PARTIAL_SPLIT",
+      amountInDispute: paidSum || agr.totalAmount,
+      currency: agr.currency,
+      status: "OPEN",
+      resolutionNotes: null,
+      messages: [
+        {
+          id: `msg_${crypto.randomBytes(3).toString("hex")}`,
+          senderName: `${user.firstName} ${user.lastName}`,
+          senderRole: user.role,
+          message: cleanReasonText,
+          evidenceUrl: evidenceUrl?.trim() || undefined,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+
+    state.disputes.unshift(dispute);
+    agr.status = "DISPUTED";
+    addNotification(
+      state,
+      "Payment dispute opened",
+      `${dispute.openedByName} opened a dispute on ${agr.jobTitle}.`,
+      "DISPUTE"
+    );
+    saveStore(state);
+    res.status(201).json({ dispute });
+  });
+
+  app.post("/api/admin/disputes/:disputeId/message", (req, res) => {
+    const state = loadStore();
+    const sender = requireRole(req, res, state, ["ADMIN"]);
+    if (!sender) return;
+    const disp = state.disputes.find((d) => d.id === req.params.disputeId);
+    if (!disp) {
+      res.status(404).json({ message: "Dispute not found" });
+      return;
+    }
+    const { message, evidenceUrl } = req.body as {
+      message?: string;
+      evidenceUrl?: string;
+    };
+    const cleanMsg = cleanText(message, 3000);
+    if (!cleanMsg) {
+      res.status(400).json({ message: "Message cannot be empty." });
+      return;
+    }
+    if (evidenceUrl?.trim() && !isSafeHttpUrl(evidenceUrl)) {
+      res.status(400).json({ message: "Evidence URL must be a valid public http/https link." });
+      return;
+    }
+    disp.messages.push({
+      id: `msg_${crypto.randomBytes(3).toString("hex")}`,
+      senderName: `${sender.firstName} ${sender.lastName}`,
+      senderRole: sender.role,
+      message: cleanMsg,
+      evidenceUrl: evidenceUrl?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    });
+    if (disp.status === "OPEN") {
+      disp.status = "UNDER_REVIEW";
+    }
+    saveStore(state);
+    res.status(201).json({ dispute: disp });
+  });
+
+  app.post("/api/admin/disputes/:disputeId/resolve", async (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const disp = state.disputes.find((d) => d.id === req.params.disputeId);
+    if (!disp) {
+      res.status(404).json({ message: "Dispute not found" });
+      return;
+    }
+    if (disp.status !== "OPEN" && disp.status !== "UNDER_REVIEW") {
+      res.status(400).json({ message: "Dispute has already been resolved." });
+      return;
+    }
+    const { decision, resolutionNotes } = req.body as {
+      decision?: "RESOLVED_RELEASE" | "RESOLVED_REFUND" | "REJECTED";
+      resolutionNotes?: string;
+    };
+    if (
+      decision !== "RESOLVED_RELEASE" &&
+      decision !== "RESOLVED_REFUND" &&
+      decision !== "REJECTED"
+    ) {
+      res.status(400).json({ message: "Invalid dispute decision." });
+      return;
+    }
+    const now = new Date().toISOString();
+    disp.status = decision;
+    disp.resolutionNotes = cleanText(resolutionNotes, 2000) || "Resolved by ZENTRIX Operations.";
+    disp.resolvedAt = now;
+
+    const agr = state.agreements.find((a) => a.id === disp.agreementId);
+    if (agr) {
+      if (decision === "RESOLVED_REFUND") {
+        agr.status = "REFUNDED";
+        agr.payoutStatus = "NOT_READY";
+        let refundedTotal = 0;
+        agr.installments.forEach((i) => {
+          if (i.paidAt) {
+            i.status = "REFUNDED";
+            refundedTotal += i.amount;
+          }
+        });
+        state.webhookEvents.unshift({
+          id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+          provider:
+            agr.installments.find((i) => i.provider)?.provider ?? "STRIPE",
+          eventType: "charge.refunded",
+          agreementId: agr.id,
+          referenceId: `re_${crypto.randomBytes(4).toString("hex")}`,
+          amount: refundedTotal || disp.amountInDispute,
+          currency: agr.currency,
+          status: "PROCESSED",
+          receivedAt: now,
+        });
+      } else if (decision === "RESOLVED_RELEASE") {
+        agr.status = "ACTIVE";
+        agr.deliveryStatus = "APPROVED";
+        const dispatchedFull = await executeAgreementPayout(state, agr);
+        if (!dispatchedFull) {
+          const payoutDest = state.payoutAccounts.find(
+            (p) => p.userId === agr.freelancerId && p.payoutsEnabled
+          );
+          let releasedInstallmentSum = 0;
+          agr.installments.forEach((i) => {
+            if (i.paidAt && i.status !== "RELEASED") {
+              i.status = "RELEASED";
+              i.releasedAt = now;
+              releasedInstallmentSum += i.amount;
+            }
+          });
+          if (releasedInstallmentSum > 0) {
+            const partialFreelancerNet = Math.max(
+              0,
+              Math.round((releasedInstallmentSum * agr.freelancerPercentage) / 100) -
+                agr.reconciledFeeTotal
+            );
+            state.webhookEvents.unshift({
+              id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+              provider: payoutDest?.provider ?? "STRIPE",
+              eventType:
+                payoutDest?.provider === "PAYPAL"
+                  ? "PAYMENT.PAYOUTS-ITEM.SUCCEEDED"
+                  : "transfer.created",
+              agreementId: agr.id,
+              referenceId: `po_disp_${crypto.randomBytes(3).toString("hex")}`,
+              amount: partialFreelancerNet,
+              currency: agr.currency,
+              status: "PROCESSED",
+              receivedAt: now,
+            });
+          }
+        }
+      } else {
+        agr.status = "ACTIVE";
+      }
+    }
+
+    addNotification(
+      state,
+      `Dispute ${decision.replaceAll("_", " ").toLowerCase()}`,
+      `Admin resolved dispute on ${disp.jobTitle}.`,
+      "DISPUTE"
+    );
+    saveStore(state);
+    res.json({ dispute: disp, agreement: agr });
+  });
+
+  // Admin Operations: Payout Retries, Settings, Verifications, Users
+  app.post("/api/admin/agreements/:agreementId/retry-payout", async (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const agr = state.agreements.find((a) => a.id === req.params.agreementId);
+    if (!agr) {
+      res.status(404).json({ message: "Agreement not found" });
+      return;
+    }
+    if (agr.status === "DISPUTED" || agr.status === "REFUNDED") {
+      res.status(400).json({ message: "Disputed or refunded agreements cannot have payouts retried." });
+      return;
+    }
+    if (agr.payoutStatus === "DISPATCHED") {
+      res.status(400).json({ message: "Payout has already been dispatched." });
+      return;
+    }
+    const hasPaidInstallment = agr.installments.some((i) => i.paidAt !== null);
+    if (!hasPaidInstallment) {
+      res.status(400).json({ message: "No funded escrow installments to dispatch." });
+      return;
+    }
+    const payoutDest = state.payoutAccounts.find(
+      (p) => p.userId === agr.freelancerId && p.payoutsEnabled
+    );
+    if (!payoutDest) {
+      res
+        .status(400)
+        .json({ message: "Freelancer has no enabled payout destination yet." });
+      return;
+    }
+
+    const dispatched = await executeAgreementPayout(state, agr, {
+      forceManualRetry: true,
+    });
+    saveStore(state);
+    if (!dispatched) {
+      res.status(502).json({
+        message: "Gateway payout transfer could not complete and remains queued for retry.",
+      });
+      return;
+    }
+    res.json({ agreement: agr });
+  });
+
+  app.post("/api/admin/hackathons/:hackathonId/retry-payout", async (req, res) => {
+    const state = loadStore();
+    const adminUser = requireRole(req, res, state, ["ADMIN"]);
+    if (!adminUser) return;
+    const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
+    if (!hack) {
+      res.status(404).json({ message: "Hackathon not found" });
+      return;
+    }
+    if (!hack.judgedAt) {
+      res.status(400).json({ message: "Hackathon judging criteria must be finalized first." });
+      return;
+    }
+    if (hack.sponsorEscrowStatus === "WINNERS_PAID") {
+      res.status(400).json({ message: "Winner payouts have already been dispatched." });
+      return;
+    }
+    const dispatched = await executeHackathonWinnerPayouts(state, hack, true);
+    if (!dispatched) {
+      saveStore(state);
+      res.status(400).json({
+        message:
+          "One or more winners still need an enabled Stripe, PayPal, or Payoneer payout destination.",
+      });
+      return;
+    }
+    saveStore(state);
+    res.json({ hackathon: sanitizeHackathonForViewer(hack, adminUser) });
+  });
+
+  app.patch("/api/admin/settings", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const body = req.body as {
+      automaticPayoutsEnabled?: unknown;
+      stripeMode?: unknown;
+      paypalMode?: unknown;
+      payoneerMode?: unknown;
+      platformCommissionRate?: unknown;
+    };
+
+    if (
+      body.stripeMode !== undefined &&
+      body.stripeMode !== "SANDBOX" &&
+      body.stripeMode !== "LIVE"
+    ) {
+      res.status(400).json({ message: "Invalid Stripe gateway mode." });
+      return;
+    }
+    if (
+      body.paypalMode !== undefined &&
+      body.paypalMode !== "SANDBOX" &&
+      body.paypalMode !== "LIVE"
+    ) {
+      res.status(400).json({ message: "Invalid PayPal gateway mode." });
+      return;
+    }
+    if (
+      body.payoneerMode !== undefined &&
+      body.payoneerMode !== "SANDBOX" &&
+      body.payoneerMode !== "LIVE"
+    ) {
+      res.status(400).json({ message: "Invalid Payoneer gateway mode." });
+      return;
+    }
+    if (body.platformCommissionRate !== undefined) {
+      const rate = Number(body.platformCommissionRate);
+      if (!Number.isFinite(rate) || rate < 5 || rate > 50) {
+        res.status(400).json({ message: "Commission rate must be between 5% and 50%." });
+        return;
+      }
+      state.platformSettings.platformCommissionRate = Math.round(rate);
+    }
+    if (body.automaticPayoutsEnabled !== undefined) {
+      state.platformSettings.automaticPayoutsEnabled = Boolean(
+        body.automaticPayoutsEnabled
+      );
+    }
+    if (body.stripeMode !== undefined) {
+      state.platformSettings.stripeMode = body.stripeMode;
+    }
+    if (body.paypalMode !== undefined) {
+      state.platformSettings.paypalMode = body.paypalMode;
+    }
+    if (body.payoneerMode !== undefined) {
+      state.platformSettings.payoneerMode = body.payoneerMode;
+    }
+
+    saveStore(state);
+    res.json({ platformSettings: state.platformSettings });
+  });
+
+  app.patch("/api/admin/organizations/:orgId/verification", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const org = state.companies.find((c) => c.id === req.params.orgId);
+    if (!org) {
+      res.status(404).json({ message: "Organization not found" });
+      return;
+    }
+    const status = req.body?.verificationStatus;
+    if (status !== "VERIFIED" && status !== "PENDING" && status !== "REVOKED") {
+      res.status(400).json({ message: "Invalid organization verification status." });
+      return;
+    }
+    org.verificationStatus = status;
+    org.verified = status === "VERIFIED";
+    state.jobs.forEach((j) => {
+      if (j.organizationId === org.id) {
+        j.organizationVerified = org.verified;
+      }
+    });
+    addNotification(
+      state,
+      `Organization ${status.toLowerCase()}`,
+      `${org.name} verification status updated to ${status}.`,
+      "SYSTEM"
+    );
+    saveStore(state);
+    res.json({ company: org });
+  });
+
+  app.patch("/api/admin/skills/:skillId/verify", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const skill = state.freelancerProfile.skills.find(
+      (s) => s.id === req.params.skillId
+    );
+    if (!skill) {
+      res.status(404).json({ message: "Skill not found" });
+      return;
+    }
+    skill.verified = Boolean(req.body?.verified);
+    saveStore(state);
+    res.json({ skill });
+  });
+
+  app.patch("/api/admin/users/:userId/status", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["ADMIN"])) return;
+    const user = state.users.find((u) => u.id === req.params.userId);
+    if (!user) {
+      res.status(404).json({ message: "User not found" });
+      return;
+    }
+    if (user.role === "ADMIN") {
+      res.status(400).json({ message: "Cannot suspend an administrator account." });
+      return;
+    }
+    const nextStatus = req.body?.status;
+    if (nextStatus !== "ACTIVE" && nextStatus !== "SUSPENDED") {
+      res.status(400).json({ message: "Invalid user status." });
+      return;
+    }
+    user.status = nextStatus;
+    if (nextStatus === "SUSPENDED") {
+      bumpTokenVersion(user.id);
+    }
+    saveStore(state);
+    res.json({ user });
+  });
+
+  // Freelancer profile, skills, portfolio & payout accounts
+  app.put("/api/freelancer/profile", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    const { headline, bio, location, hourlyRate, availability, githubHandle, websiteUrl } =
+      req.body as Record<string, string | number | undefined>;
+    if (websiteUrl && String(websiteUrl).trim() && !isSafeHttpUrl(String(websiteUrl))) {
+      res.status(400).json({ message: "Website URL must use a public http/https address." });
+      return;
+    }
+    let nextRate = state.freelancerProfile.hourlyRate;
+    if (hourlyRate !== undefined) {
+      const parsed = Number(hourlyRate);
+      if (!Number.isFinite(parsed) || parsed < 10 || parsed > 2000) {
+        res.status(400).json({ message: "Hourly rate must be between $10 and $2,000 USD." });
+        return;
+      }
+      nextRate = Math.round(parsed);
+    }
+    state.freelancerProfile = {
+      ...state.freelancerProfile,
+      headline:
+        typeof headline === "string"
+          ? cleanText(headline, 160) || state.freelancerProfile.headline
+          : state.freelancerProfile.headline,
+      bio:
+        typeof bio === "string"
+          ? cleanText(bio, 4000)
+          : state.freelancerProfile.bio,
+      location:
+        typeof location === "string"
+          ? cleanText(location, 120) || state.freelancerProfile.location
+          : state.freelancerProfile.location,
+      hourlyRate: nextRate,
+      availability:
+        availability === "AVAILABLE" || availability === "LIMITED" || availability === "BOOKED"
+          ? availability
+          : state.freelancerProfile.availability,
+      githubHandle:
+        typeof githubHandle === "string"
+          ? cleanText(githubHandle, 60)
+          : state.freelancerProfile.githubHandle,
+      websiteUrl:
+        typeof websiteUrl === "string"
+          ? websiteUrl.trim().slice(0, 2048)
+          : state.freelancerProfile.websiteUrl,
+    };
+    saveStore(state);
+    res.json({ profile: state.freelancerProfile });
+  });
+
+  app.post("/api/freelancer/skills", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    const { name, proficiency, yearsExperience } = req.body as {
+      name?: string;
+      proficiency?: "INTERMEDIATE" | "ADVANCED" | "EXPERT";
+      yearsExperience?: number;
+    };
+    const cleanName = cleanText(name, 80);
+    if (!cleanName) {
+      res.status(400).json({ message: "Skill name is required." });
+      return;
+    }
+    const yearsNum = yearsExperience !== undefined ? Number(yearsExperience) : 3;
+    if (!Number.isFinite(yearsNum) || yearsNum < 0 || yearsNum > 60) {
+      res.status(400).json({ message: "Years of experience must be between 0 and 60." });
+      return;
+    }
+    const skill = {
+      id: `sk_${crypto.randomBytes(3).toString("hex")}`,
+      name: cleanName,
+      proficiency:
+        proficiency === "INTERMEDIATE" || proficiency === "ADVANCED" || proficiency === "EXPERT"
+          ? proficiency
+          : "ADVANCED",
+      yearsExperience: Math.round(yearsNum),
+      verified: false,
+    };
+    state.freelancerProfile.skills.push(skill);
+    saveStore(state);
+    res.status(201).json({ skill, skills: state.freelancerProfile.skills });
+  });
+
+  app.delete("/api/freelancer/skills/:skillId", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    state.freelancerProfile.skills = state.freelancerProfile.skills.filter(
+      (s) => s.id !== req.params.skillId
+    );
+    saveStore(state);
+    res.json({ skills: state.freelancerProfile.skills });
+  });
+
+  app.post("/api/freelancer/portfolio", (req, res) => {
+    const state = loadStore();
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const { title, summary, role, discipline, stack, repositoryUrl, liveUrl, metrics } =
+      req.body as {
+        title?: string;
+        summary?: string;
+        role?: string;
+        discipline?: string;
+        stack?: string | string[];
+        repositoryUrl?: string;
+        liveUrl?: string;
+        metrics?: string;
+      };
+    const cleanTitle = cleanText(title, 180);
+    const cleanSummary = cleanText(summary, 3000);
+    if (!cleanTitle || !cleanSummary) {
+      res.status(400).json({ message: "Title and summary are required." });
+      return;
+    }
+    if (repositoryUrl?.trim() && !isSafeHttpUrl(repositoryUrl)) {
+      res.status(400).json({ message: "Repository URL must be a valid public http/https link." });
+      return;
+    }
+    if (liveUrl?.trim() && !isSafeHttpUrl(liveUrl)) {
+      res.status(400).json({ message: "Live URL must be a valid public http/https link." });
+      return;
+    }
+    const rawStack = Array.isArray(stack)
+      ? stack
+      : String(stack || "TypeScript, React").split(",");
+    const cleanedStack = rawStack
+      .map((s) => cleanText(String(s), 40))
+      .filter(Boolean)
+      .slice(0, 12);
+
+    const item = {
+      id: `port_${crypto.randomBytes(4).toString("hex")}`,
+      title: cleanTitle,
+      summary: cleanSummary,
+      role: cleanText(role, 80) || "Lead Engineer",
+      discipline: cleanText(discipline, 80) || "Full-Stack Engineering",
+      stack: cleanedStack.length > 0 ? cleanedStack : ["TypeScript"],
+      repositoryUrl: repositoryUrl?.trim() || undefined,
+      liveUrl: liveUrl?.trim() || undefined,
+      metrics: cleanText(metrics, 240) || undefined,
+      stars: 1,
+      authorName: `${freelancer.firstName} ${freelancer.lastName}`,
+      authorHeadline: state.freelancerProfile.headline,
+      authorAvatar: freelancer.avatarUrl,
+      featured: false,
+      createdAt: new Date().toISOString(),
+    };
+    state.freelancerProfile.portfolio.unshift(item);
+    saveStore(state);
+    res.status(201).json({ item, portfolio: state.freelancerProfile.portfolio });
+  });
+
+  app.delete("/api/freelancer/portfolio/:itemId", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    state.freelancerProfile.portfolio = state.freelancerProfile.portfolio.filter(
+      (p) => p.id !== req.params.itemId
+    );
+    saveStore(state);
+    res.json({ portfolio: state.freelancerProfile.portfolio });
+  });
+
+  app.post("/api/payout-accounts", async (req, res) => {
+    const state = loadStore();
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const { provider, country, currency, recipientEmail } = req.body as {
+      provider: PaymentProvider;
+      country?: string;
+      currency?: string;
+      recipientEmail?: string;
+    };
+    if (provider !== "STRIPE" && provider !== "PAYPAL" && provider !== "PAYONEER") {
+      res.status(400).json({ message: "Unsupported payout provider." });
+      return;
+    }
+    const cleanCountry = (country || "US").trim().toUpperCase();
+    const cleanCurrency = (currency || "USD").trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(cleanCountry)) {
+      res.status(400).json({ message: "Country code must be a valid 2-letter ISO code." });
+      return;
+    }
+    if (!/^[A-Z]{3}$/.test(cleanCurrency)) {
+      res.status(400).json({ message: "Currency must be a valid 3-letter ISO code." });
+      return;
+    }
+    const cleanRecipientEmail =
+      typeof recipientEmail === "string" && recipientEmail.trim()
+        ? recipientEmail.trim().toLowerCase()
+        : freelancer.email;
+    if ((provider === "PAYPAL" || provider === "PAYONEER") && !isValidEmail(cleanRecipientEmail)) {
+      res.status(400).json({
+        message: `A valid ${provider === "PAYONEER" ? "Payoneer" : "PayPal"} recipient email is required.`,
+      });
+      return;
+    }
+    const label =
+      provider === "STRIPE"
+        ? `Stripe Connect (${cleanCountry} · ${cleanCurrency})`
+        : provider === "PAYONEER"
+          ? `Payoneer (${cleanRecipientEmail} · ${cleanCurrency})`
+          : `PayPal (${cleanRecipientEmail})`;
+
+    const existing = state.payoutAccounts.find(
+      (p) => p.provider === provider && p.userId === freelancer.id
+    );
+
+    let onboardingUrl: string | undefined;
+    let stripeAccountId = existing?.stripeAccountId;
+    let payoneerPayeeId =
+      existing?.payoneerPayeeId ||
+      (provider === "PAYONEER" ? `zen_payo_${freelancer.id}` : undefined);
+    let payoutsEnabled = true;
+
+    if (provider === "STRIPE" && isStripeConfigured()) {
+      try {
+        const baseUrl = resolveAppBaseUrl(req);
+        const onboarding = await createOrResumeStripeExpressOnboarding({
+          existingAccountId: existing?.stripeAccountId,
+          email: freelancer.email,
+          country: cleanCountry,
+          returnUrl: `${baseUrl}/settings/payouts?connect=success`,
+          refreshUrl: `${baseUrl}/settings/payouts?connect=refresh`,
+        });
+        stripeAccountId = onboarding.accountId;
+        payoutsEnabled = onboarding.payoutsEnabled;
+        onboardingUrl = onboarding.onboardingUrl;
+      } catch (err) {
+        res.status(400).json({
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not initialize Stripe Connect onboarding.",
+        });
+        return;
+      }
+    }
+
+    if (provider === "PAYONEER" && isPayoneerConfigured() && payoneerPayeeId) {
+      try {
+        const baseUrl = resolveAppBaseUrl(req);
+        const onboarding = await createOrResumePayoneerPayeeOnboarding({
+          payeeId: payoneerPayeeId,
+          email: cleanRecipientEmail,
+          country: cleanCountry,
+          returnUrl: `${baseUrl}/settings/payouts?connect=success`,
+          settingMode: state.platformSettings.payoneerMode,
+        });
+        payoneerPayeeId = onboarding.payeeId;
+        payoutsEnabled = onboarding.payoutsEnabled;
+        onboardingUrl = onboarding.onboardingUrl;
+      } catch (err) {
+        res.status(400).json({
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not initialize Payoneer payee onboarding.",
+        });
+        return;
+      }
+    }
+
+    if (existing) {
+      existing.recipientLabel = label;
+      existing.country = cleanCountry;
+      existing.currency = cleanCurrency;
+      existing.payoutsEnabled = payoutsEnabled;
+      existing.status = payoutsEnabled ? "ENABLED" : "PENDING";
+      if (provider === "STRIPE" && stripeAccountId) {
+        existing.stripeAccountId = stripeAccountId;
+      }
+      if (provider === "PAYPAL") {
+        existing.paypalEmail = cleanRecipientEmail;
+      }
+      if (provider === "PAYONEER") {
+        existing.payoneerPayeeId = payoneerPayeeId;
+        existing.payoneerEmail = cleanRecipientEmail;
+      }
+    } else {
+      state.payoutAccounts.push({
+        id: `pay_${crypto.randomBytes(3).toString("hex")}`,
+        userId: freelancer.id,
+        provider,
+        status: payoutsEnabled ? "ENABLED" : "PENDING",
+        recipientLabel: label,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        payoutsEnabled,
+        connectedAt: new Date().toISOString(),
+        stripeAccountId: provider === "STRIPE" ? stripeAccountId : undefined,
+        paypalEmail: provider === "PAYPAL" ? cleanRecipientEmail : undefined,
+        payoneerPayeeId: provider === "PAYONEER" ? payoneerPayeeId : undefined,
+        payoneerEmail: provider === "PAYONEER" ? cleanRecipientEmail : undefined,
+      });
+    }
+
+    if (payoutsEnabled) {
+      for (const agr of state.agreements) {
+        if (
+          agr.freelancerId === freelancer.id &&
+          (agr.payoutStatus === "HELD_NO_DESTINATION" || agr.payoutStatus === "FAILED")
+        ) {
+          await executeAgreementPayout(state, agr);
+        }
+      }
+      for (const hack of state.hackathons) {
+        if (
+          hack.sponsorEscrowStatus === "PAYOUT_HELD" &&
+          hack.entries.some((e) => e.participantUserId === freelancer.id)
+        ) {
+          await executeHackathonWinnerPayouts(state, hack);
+        }
+      }
+    }
+
+    saveStore(state);
+    res.json({
+      onboardingUrl,
+      payoutAccounts: state.payoutAccounts.filter((p) => p.userId === freelancer.id),
+    });
+  });
+
+  app.post("/api/payout-accounts/sync", async (req, res) => {
+    const state = loadStore();
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+
+    const myAccounts = state.payoutAccounts.filter((p) => p.userId === freelancer.id);
+    for (const acc of myAccounts) {
+      if (acc.provider === "STRIPE" && acc.stripeAccountId && isStripeConfigured()) {
+        try {
+          const ready = await checkStripeConnectAccountReady(acc.stripeAccountId);
+          acc.payoutsEnabled = ready;
+          acc.status = ready ? "ENABLED" : "PENDING";
+        } catch {
+          // Preserve current status if Stripe retrieval is temporarily unavailable
+        }
+      } else if (
+        acc.provider === "PAYONEER" &&
+        acc.payoneerPayeeId &&
+        isPayoneerConfigured()
+      ) {
+        try {
+          const ready = await checkPayoneerPayeeReady({
+            payeeId: acc.payoneerPayeeId,
+            settingMode: state.platformSettings.payoneerMode,
+          });
+          acc.payoutsEnabled = ready;
+          acc.status = ready ? "ENABLED" : "PENDING";
+        } catch {
+          // Preserve current status if Payoneer retrieval is temporarily unavailable
+        }
+      }
+    }
+
+    if (myAccounts.some((acc) => acc.payoutsEnabled)) {
+      for (const agr of state.agreements) {
+        if (
+          agr.freelancerId === freelancer.id &&
+          (agr.payoutStatus === "HELD_NO_DESTINATION" || agr.payoutStatus === "FAILED")
+        ) {
+          await executeAgreementPayout(state, agr);
+        }
+      }
+      for (const hack of state.hackathons) {
+        if (
+          hack.sponsorEscrowStatus === "PAYOUT_HELD" &&
+          hack.entries.some((e) => e.participantUserId === freelancer.id)
+        ) {
+          await executeHackathonWinnerPayouts(state, hack);
+        }
+      }
+    }
+
+    saveStore(state);
+    res.json({ payoutAccounts: myAccounts });
+  });
+
+  // Community: Company Reviews & Repository Starring
+  app.post("/api/companies/:companyId/reviews", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    const company = state.companies.find((c) => c.id === req.params.companyId);
+    if (!company) {
+      res.status(404).json({ message: "Organization not found" });
+      return;
+    }
+    const { rating, projectTitle, comment } = req.body as {
+      rating?: number;
+      projectTitle?: string;
+      comment?: string;
+    };
+    const cleanComment = cleanText(comment, 2000);
+    if (!cleanComment) {
+      res.status(400).json({ message: "Review comment is required." });
+      return;
+    }
+    const parsedRating = rating !== undefined ? Number(rating) : 5;
+    if (!Number.isFinite(parsedRating) || parsedRating < 1 || parsedRating > 5) {
+      res.status(400).json({ message: "Rating must be between 1 and 5." });
+      return;
+    }
+    const review = {
+      id: `rev_${crypto.randomBytes(3).toString("hex")}`,
+      reviewerName: `${user.firstName} ${user.lastName}`,
+      reviewerRole:
+        user.role === "FREELANCER"
+          ? state.freelancerProfile.headline
+          : user.role.replaceAll("_", " "),
+      rating: Math.round(parsedRating * 10) / 10,
+      projectTitle: cleanText(projectTitle, 140) || "Verified Engagement",
+      comment: cleanComment,
+      createdAt: new Date().toISOString(),
+    };
+    company.reviews.unshift(review);
+    saveStore(state);
+    res.status(201).json({ review, company });
+  });
+
+  app.post("/api/portfolio/:itemId/star", (req, res) => {
+    const state = loadStore();
+    if (!requireRole(req, res, state)) return;
+    const item = state.freelancerProfile.portfolio.find(
+      (p) => p.id === req.params.itemId
+    );
+    if (!item) {
+      res.status(404).json({ message: "Repository not found" });
+      return;
+    }
+    item.stars += 1;
+    saveStore(state);
+    res.json({ item });
+  });
+
+  // Sponsored Hackathons: Creation, Sponsor-to-ZENTRIX Escrow, Judging & Automated 40% Commission Winner Payouts
+  app.post("/api/hackathons", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    if (!user) return;
+    const {
+      title,
+      track,
+      prizePool,
+      format,
+      startDate,
+      endDate,
+      summary,
+      deliverableRequirements,
+      judgingCriteria,
+    } = req.body as {
+      title?: string;
+      track?: string;
+      prizePool?: number;
+      format?: "REMOTE" | "HYBRID";
+      startDate?: string;
+      endDate?: string;
+      summary?: string;
+      deliverableRequirements?: string[];
+      judgingCriteria?: { id?: string; label: string; weightPercentage: number }[];
+    };
+
+    const cleanTitle = cleanText(title, 180);
+    const cleanSummary = cleanText(summary, 4000);
+    if (!cleanTitle || !cleanSummary) {
+      res.status(400).json({ message: "Hackathon title and summary are required." });
+      return;
+    }
+    const rawPrize = prizePool !== undefined ? Number(prizePool) : 5000;
+    if (!Number.isFinite(rawPrize) || rawPrize < 500 || rawPrize > 10_000_000) {
+      res.status(400).json({
+        message: "Prize pool must be a valid amount between $500 and $10,000,000 USD.",
+      });
+      return;
+    }
+    const totalPrize = Math.round(rawPrize);
+    const commissionPct = 40;
+    const commissionAmt = Math.round((totalPrize * commissionPct) / 100);
+    const netPool = totalPrize - commissionAmt;
+
+    let criteria: { id: string; label: string; weightPercentage: number }[];
+    if (Array.isArray(judgingCriteria) && judgingCriteria.length > 0) {
+      if (judgingCriteria.length > 10) {
+        res.status(400).json({ message: "Specify up to 10 judging criteria." });
+        return;
+      }
+      criteria = [];
+      for (let idx = 0; idx < judgingCriteria.length; idx += 1) {
+        const c = judgingCriteria[idx];
+        const w = Number(c?.weightPercentage);
+        if (!Number.isFinite(w) || w < 1 || w > 100) {
+          res.status(400).json({ message: "Each judging criterion weight must be between 1% and 100%." });
+          return;
+        }
+        criteria.push({
+          id: cleanText(c?.id, 40) || `crit_${idx + 1}`,
+          label: cleanText(c?.label, 120) || `Criterion ${idx + 1}`,
+          weightPercentage: Math.round(w),
+        });
+      }
+    } else {
+      criteria = [
+        { id: "crit_arch", label: "Technical Architecture & Reliability", weightPercentage: 40 },
+        { id: "crit_prod", label: "Production Readiness & Security", weightPercentage: 35 },
+        { id: "crit_ux", label: "Developer & User Experience", weightPercentage: 25 },
+      ];
+    }
+
+    const weightSum = criteria.reduce((sum, c) => sum + c.weightPercentage, 0);
+    if (weightSum !== 100) {
+      res.status(400).json({
+        message: `Judging criteria weights must sum to 100% (currently ${weightSum}%).`,
+      });
+      return;
+    }
+
+    let org: CompanyOrganization | undefined;
+    if (user.role === "COMPANY") {
+      if (!user.organizationId) {
+        res.status(403).json({
+          message: "Company account requires an associated organization to sponsor a hackathon.",
+        });
+        return;
+      }
+      org = state.companies.find((c) => c.id === user.organizationId);
+      if (!org) {
+        res.status(403).json({ message: "Associated sponsor organization not found." });
+        return;
+      }
+    }
+
+    const cleanedReqs = Array.isArray(deliverableRequirements)
+      ? deliverableRequirements.map((r) => cleanText(String(r), 160)).filter(Boolean).slice(0, 10)
+      : [];
+
+    const newHack: HackathonEvent = {
+      id: `hack_${crypto.randomBytes(3).toString("hex")}`,
+      title: cleanTitle,
+      organizer: org?.name || user.organizationName || "ZENTRIX Partner Sponsor",
+      sponsorOrganizationId: org?.id,
+      track: cleanText(track, 80) || "Applied Engineering",
+      status: "ACTIVE",
+      prizePool: totalPrize,
+      currency: "USD",
+      format: format === "HYBRID" ? "HYBRID" : "REMOTE",
+      startDate: cleanText(startDate, 32) || new Date().toISOString().slice(0, 10),
+      endDate:
+        cleanText(endDate, 32) ||
+        new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
+      summary: cleanSummary,
+      deliverableRequirements:
+        cleanedReqs.length > 0
+          ? cleanedReqs
+          : ["Public source repository", "Architecture README", "Live demo URL"],
+      participantsCount: 0,
+      sponsorEscrowStatus: "UNFUNDED",
+      platformCommissionPercentage: commissionPct,
+      platformCommissionAmount: commissionAmt,
+      netWinnerPool: netPool,
+      reconciledProcessingFee: 0,
+      judgingCriteria: criteria,
+      entries: [],
+      judgedAt: null,
+      winnersPaidAt: null,
+      registeredByCurrentUser: null,
+      registrations: {},
+    };
+
+    state.hackathons.unshift(newHack);
+    addNotification(
+      state,
+      "Sponsored hackathon published",
+      `${newHack.organizer} launched ${newHack.title} ($${totalPrize.toLocaleString()} prize pool).`,
+      "SYSTEM"
+    );
+    saveStore(state);
+    res.status(201).json({ hackathon: sanitizeHackathonForViewer(newHack, user) });
+  });
+
+  app.post("/api/hackathons/:hackathonId/fund", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    if (!user) return;
+    const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
+    if (!hack) {
+      res.status(404).json({ message: "Hackathon not found" });
+      return;
+    }
+    if (
+      user.role === "COMPANY" &&
+      (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
+    ) {
+      res.status(403).json({
+        message: "Only the sponsoring organization or Admin Operations can fund this prize pool.",
+      });
+      return;
+    }
+    if (hack.sponsorEscrowStatus !== "UNFUNDED") {
+      res.status(400).json({ message: "This hackathon prize pool has already been funded to ZENTRIX." });
+      return;
+    }
+
+    const { provider, returnPath } = req.body as {
+      provider?: PaymentProvider;
+      returnPath?: string;
+    };
+    if (
+      provider !== undefined &&
+      provider !== "STRIPE" &&
+      provider !== "PAYPAL" &&
+      provider !== "PAYONEER"
+    ) {
+      res.status(400).json({ message: "Unsupported payment provider." });
+      return;
+    }
+    const chosenProvider: PaymentProvider = provider || "STRIPE";
+    const safeReturn = sanitizeReturnPath(
+      returnPath,
+      user.role === "ADMIN" ? "/admin" : "/company"
+    );
+    const sep = safeReturn.includes("?") ? "&" : "?";
+    const baseUrl = resolveAppBaseUrl(req);
+
+    if (chosenProvider === "STRIPE" && isStripeConfigured()) {
+      try {
+        const session = await createStripeCheckoutSession({
+          amountUsd: hack.prizePool,
+          currency: hack.currency,
+          title: `Hackathon Escrow: ${hack.title}`,
+          description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
+          successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
+          metadata: {
+            kind: "HACKATHON",
+            hackathonId: hack.id,
+            payerUserId: user.id,
+          },
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: session.checkoutUrl,
+          referenceId: session.sessionId,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYPAL" && isPayPalConfigured()) {
+      try {
+        const order = await createPayPalOrder({
+          amountUsd: hack.prizePool,
+          currency: hack.currency,
+          description: `ZENTRIX Hackathon Escrow: ${hack.title}`,
+          customId: `hack:${hack.id}`,
+          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
+          settingMode: state.platformSettings.paypalMode,
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: order.approveUrl,
+          referenceId: order.orderId,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYONEER" && isPayoneerConfigured()) {
+      try {
+        const checkout = await createPayoneerCheckoutSession({
+          amountUsd: hack.prizePool,
+          currency: hack.currency,
+          title: `Hackathon Escrow: ${hack.title}`,
+          description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
+          referenceId: `hack_${hack.id}_${crypto.randomBytes(3).toString("hex")}`,
+          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
+          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
+          notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
+          metadata: {
+            kind: "HACKATHON",
+            hackathonId: hack.id,
+            payerUserId: user.id,
+          },
+          settingMode: state.platformSettings.payoneerMode,
+        });
+        res.json({
+          mode: "LIVE_CHECKOUT",
+          checkoutUrl: checkout.checkoutUrl,
+          referenceId: checkout.sessionId,
+          hackathon: sanitizeHackathonForViewer(hack, user),
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          message:
+            err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+        });
+        return;
+      }
+    }
+
+    const txRef =
+      chosenProvider === "STRIPE"
+        ? `cs_hack_${crypto.randomBytes(4).toString("hex")}`
+        : chosenProvider === "PAYONEER"
+          ? `PAYO_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`
+          : `PP_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+
+    applyHackathonFunding(state, hack, chosenProvider, txRef);
+    saveStore(state);
+    res.json({
+      mode: "SANDBOX",
+      referenceId: txRef,
+      hackathon: sanitizeHackathonForViewer(hack, user),
+    });
+  });
+
+  app.post("/api/hackathons/:hackathonId/register", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
+    if (!hack) {
+      res.status(404).json({ message: "Hackathon not found" });
+      return;
+    }
+    if (hack.status === "COMPLETED" || hack.judgedAt !== null) {
+      res.status(400).json({ message: "Registration is closed for completed or judged hackathons." });
+      return;
+    }
+    const { teamName, trackChoice } = req.body as {
+      teamName?: string;
+      trackChoice?: string;
+    };
+    hack.registrations = hack.registrations ?? {};
+    const existingReg =
+      hack.registrations[user.id] ??
+      (user.id === "user_freelancer_1" ? hack.registeredByCurrentUser ?? null : null);
+    if (!existingReg) {
+      hack.participantsCount += 1;
+    }
+    const record = {
+      teamName: cleanText(teamName, 80) || existingReg?.teamName || "Solo Builder",
+      trackChoice: cleanText(trackChoice, 80) || existingReg?.trackChoice || hack.track,
+      submittedRepoUrl: existingReg?.submittedRepoUrl,
+      registeredAt: existingReg?.registeredAt || new Date().toISOString(),
+    };
+    hack.registrations[user.id] = record;
+    saveStore(state);
+    res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
+  });
+
+  app.post("/api/hackathons/:hackathonId/submit", (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
+    if (!hack) {
+      res.status(404).json({ message: "Hackathon not found" });
+      return;
+    }
+    if (hack.status === "COMPLETED" || hack.judgedAt !== null) {
+      res.status(400).json({ message: "Submissions are closed for completed or judged hackathons." });
+      return;
+    }
+    const { repoUrl } = req.body as { repoUrl?: string };
+    if (!repoUrl?.trim() || !isSafeHttpUrl(repoUrl)) {
+      res.status(400).json({
+        message: "A valid public http/https repository URL is required.",
+      });
+      return;
+    }
+    hack.registrations = hack.registrations ?? {};
+    let userReg =
+      hack.registrations[user.id] ??
+      (user.id === "user_freelancer_1" ? hack.registeredByCurrentUser ?? null : null);
+    if (!userReg) {
+      hack.participantsCount += 1;
+      userReg = {
+        teamName: "Solo Builder",
+        trackChoice: hack.track,
+        registeredAt: new Date().toISOString(),
+      };
+    } else {
+      userReg = { ...userReg };
+    }
+    const cleanUrl = repoUrl.trim();
+    const now = new Date().toISOString();
+    userReg.submittedRepoUrl = cleanUrl;
+    hack.registrations[user.id] = userReg;
+
+    const existingEntry = hack.entries.find((e) => e.participantUserId === user.id);
+    if (existingEntry) {
+      existingEntry.repoUrl = cleanUrl;
+      existingEntry.submittedAt = now;
+      existingEntry.trackChoice = userReg.trackChoice;
+    } else {
+      const entry: HackathonSubmissionEntry = {
+        id: `ent_${crypto.randomBytes(3).toString("hex")}`,
+        teamName: userReg.teamName,
+        participantUserId: user.id,
+        participantName: `${user.firstName} ${user.lastName}`,
+        trackChoice: userReg.trackChoice,
+        repoUrl: cleanUrl,
+        submittedAt: now,
+      };
+      hack.entries.push(entry);
+    }
+
+    saveStore(state);
+    res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
+  });
+
+  app.post("/api/hackathons/:hackathonId/judge", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    if (!user) return;
+    const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
+    if (!hack) {
+      res.status(404).json({ message: "Hackathon not found" });
+      return;
+    }
+    if (
+      user.role === "COMPANY" &&
+      (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
+    ) {
+      res.status(403).json({
+        message: "Only the sponsoring organization or Admin Operations can submit judging scores.",
+      });
+      return;
+    }
+    if (hack.sponsorEscrowStatus === "UNFUNDED") {
+      res.status(400).json({
+        message: "Sponsor must pay the prize pool to ZENTRIX escrow before judging and winner payouts.",
+      });
+      return;
+    }
+    if (hack.sponsorEscrowStatus === "WINNERS_PAID") {
+      res.status(400).json({ message: "Hackathon has already been judged and paid out." });
+      return;
+    }
+    if (hack.entries.length === 0) {
+      res.status(400).json({ message: "No participant submissions available to judge." });
+      return;
+    }
+
+    const { scores } = req.body as {
+      scores?: Record<string, Record<string, number>>;
+    };
+    if (
+      !scores ||
+      typeof scores !== "object" ||
+      Array.isArray(scores) ||
+      Object.prototype.hasOwnProperty.call(scores, "__proto__") ||
+      Object.prototype.hasOwnProperty.call(scores, "constructor") ||
+      Object.prototype.hasOwnProperty.call(scores, "prototype")
+    ) {
+      res.status(400).json({ message: "Judging criterion scores are required." });
+      return;
+    }
+
+    // Score each entry using weighted judging criteria (0-100 scale)
+    hack.entries.forEach((entry) => {
+      const entryScores = Object.prototype.hasOwnProperty.call(scores, entry.id)
+        ? scores[entry.id]
+        : undefined;
+      const normalizedMap: Record<string, number> = {};
+      let weightedSum = 0;
+
+      hack.judgingCriteria.forEach((crit) => {
+        const rawScore =
+          entryScores &&
+          typeof entryScores === "object" &&
+          Object.prototype.hasOwnProperty.call(entryScores, crit.id)
+            ? entryScores[crit.id]
+            : undefined;
+        const rawVal = Number(rawScore);
+        const clamped = Number.isFinite(rawVal)
+          ? Math.min(100, Math.max(0, Math.round(rawVal)))
+          : 75;
+        normalizedMap[crit.id] = clamped;
+        weightedSum += (clamped * crit.weightPercentage) / 100;
+      });
+
+      entry.criteriaScores = normalizedMap;
+      entry.totalScore = Math.round(weightedSum * 10) / 10;
+      entry.placement = undefined;
+      entry.prizePercentage = undefined;
+      entry.grossPrizeShare = undefined;
+      entry.netWinnerPayout = undefined;
+      entry.payoutStatus = undefined;
+    });
+
+    // Rank entries descending by weighted criteria score
+    const ranked = [...hack.entries].sort(
+      (a, b) => (b.totalScore ?? 0) - (a.totalScore ?? 0)
+    );
+
+    // Apply mandatory 40% ZENTRIX commission before calculating winner payouts
+    hack.platformCommissionPercentage = 40;
+    hack.platformCommissionAmount = Math.round((hack.prizePool * 40) / 100);
+    hack.netWinnerPool = hack.prizePool - hack.platformCommissionAmount;
+
+    const winnerCount = Math.min(3, ranked.length);
+    const splitByCount: Record<number, number[]> = {
+      1: [100],
+      2: [60, 40],
+      3: [50, 30, 20],
+    };
+    const splits = splitByCount[winnerCount];
+
+    let allocatedNet = 0;
+    for (let i = 0; i < winnerCount; i += 1) {
+      const winner = ranked[i];
+      const pct = splits[i];
+      winner.placement = (i + 1) as 1 | 2 | 3;
+      winner.prizePercentage = pct;
+      winner.grossPrizeShare = Math.round((hack.prizePool * pct) / 100);
+      const netShare = Math.round((hack.netWinnerPool * pct) / 100);
+      winner.netWinnerPayout = netShare;
+      allocatedNet += netShare;
+      winner.payoutStatus = "PENDING";
+    }
+    if (winnerCount > 0 && allocatedNet !== hack.netWinnerPool) {
+      ranked[0].netWinnerPayout =
+        (ranked[0].netWinnerPayout ?? 0) + (hack.netWinnerPool - allocatedNet);
+    }
+
+    hack.entries = ranked;
+    hack.judgedAt = new Date().toISOString();
+    hack.sponsorEscrowStatus = "JUDGED";
+
+    addNotification(
+      state,
+      "Judging complete · winner payouts initiated",
+      `${hack.title} submissions scored against judging criteria and automated winner awards initiated.`,
+      "PAYMENT"
+    );
+
+    // Automatically disburse remaining 60% net pool from ZENTRIX to winners
+    await executeHackathonWinnerPayouts(state, hack);
+    saveStore(state);
+    res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
+  });
+
+  if (process.env.NODE_ENV !== "production") {
+    app.use(
+      "/src/assets/images",
+      express.static(path.resolve(process.cwd(), "src/assets/images"), {
+        maxAge: "365d",
+        immutable: true,
+      })
+    );
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), "dist");
+    app.use(
+      "/src/assets/images",
+      express.static(path.resolve(distDir, "src/assets/images"), {
+        maxAge: "365d",
+        immutable: true,
+      })
+    );
+    app.use("/src/assets", express.static(path.resolve(distDir, "src/assets")));
+    app.use(express.static(distDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.resolve(distDir, "index.html"));
+    });
+  }
+
+  app.listen(3000, "0.0.0.0", () => {
+    console.log("ZENTRIX server listening on http://0.0.0.0:3000");
+  });
+}
+
+void startServer();
