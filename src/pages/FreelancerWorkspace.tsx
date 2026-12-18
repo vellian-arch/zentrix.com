@@ -61,6 +61,7 @@ export default function FreelancerWorkspace() {
   );
   const [githubHandle, setGithubHandle] = useState(profile?.githubHandle ?? "");
   const [websiteUrl, setWebsiteUrl] = useState(profile?.websiteUrl ?? "");
+  const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl ?? "");
 
   const [skillName, setSkillName] = useState("");
   const [skillProf, setSkillProf] = useState<"INTERMEDIATE" | "ADVANCED" | "EXPERT">("ADVANCED");
@@ -143,6 +144,7 @@ export default function FreelancerWorkspace() {
         availability,
         githubHandle,
         websiteUrl,
+        avatarUrl,
       });
       setNotice("Profile updated.");
     } catch (err) {
@@ -383,6 +385,22 @@ export default function FreelancerWorkspace() {
                   Profile completeness: <span className="font-mono font-semibold tabular-nums">{completeness}%</span>
                 </p>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">
+                Profile Photo URL
+              </label>
+              <input
+                type="url"
+                value={avatarUrl}
+                onChange={(e) => setAvatarUrl(e.target.value)}
+                placeholder="https://example.com/your-photo.jpg"
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+              />
+              <p className="mt-1 text-[11px] text-[#59617F]">
+                Use a public HTTPS image link. It will appear on your profile and proposals.
+              </p>
             </div>
 
             <div>
