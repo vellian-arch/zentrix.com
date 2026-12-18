@@ -329,6 +329,7 @@ test(
           availability: "AVAILABLE",
           githubHandle: "smoke-engineer",
           websiteUrl: "https://example.com",
+          avatarUrl: "https://example.com/avatar.png",
         },
       });
       assert.equal(profileUpdate.response.status, 200, JSON.stringify(profileUpdate.data));
@@ -376,6 +377,7 @@ test(
       const preview = companyBootstrap.data.publicFreelancerProfiles?.[freelancerReg.data.user.id];
       assert.ok(preview, "Hiring client should receive the applicant profile preview.");
       assert.equal(preview.headline, "Senior TypeScript Engineer");
+      assert.equal(preview.avatarUrl, "https://example.com/avatar.png");
       assert.equal(preview.bio, "Builds reliable APIs and developer platforms.");
       assert.equal(preview.skills?.[0]?.name, "TypeScript");
       assert.equal(preview.portfolio?.[0]?.title, "Smoke Test API");
