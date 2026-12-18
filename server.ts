@@ -2901,7 +2901,10 @@ async function startServer() {
   }
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      persistentStorageConfigured: Boolean(configuredDataDir),
+    });
   });
 
   app.get("/api/marketplace/bootstrap", (req, res) => {
