@@ -754,7 +754,7 @@ export default function FreelancerWorkspace() {
                 <tr className="border-b border-[#DCE5F5] text-xs text-[#59617F]">
                   <th className="py-3 pr-4">Role</th>
                   <th className="py-3 pr-4">Client / Organization</th>
-                  <th className="py-3 pr-4">Proposed Bid</th>
+                  <th className="py-3 pr-4">Expected Payout</th>
                   <th className="py-3 pr-4">Timeline</th>
                   <th className="py-3">Status</th>
                 </tr>

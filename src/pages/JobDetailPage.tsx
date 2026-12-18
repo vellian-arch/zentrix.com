@@ -29,7 +29,7 @@ export default function JobDetailPage() {
 
   useEffect(() => {
     if (job) {
-      setProposedRate(String(Math.round((job.minimumBudget + job.maximumBudget) / 2)));
+      setProposedRate(String(Math.round(((job.minimumBudget + job.maximumBudget) / 2) * 0.6)));
       setEstimatedDays(String(job.deadlineDays));
     }
   }, [job]);
@@ -204,7 +204,7 @@ export default function JobDetailPage() {
               Submit Proposal
             </h2>
             <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
-              ZENTRIX splits approved agreements into 40% kickoff and 60% delivery approval.
+              Enter the amount you expect to receive for completing this project. The client will see the agreed project price.
             </p>
 
             {!currentUser ? (
@@ -262,7 +262,7 @@ export default function JobDetailPage() {
                       htmlFor="proposed-rate"
                       className="block text-xs font-semibold text-[#1C2459]"
                     >
-                      Total Bid ({job.currency})
+                      Your Expected Payout ({job.currency})
                     </label>
                     <input
                       id="proposed-rate"
@@ -322,7 +322,7 @@ export default function JobDetailPage() {
                   disabled={submitting}
                   className="w-full rounded-lg bg-[#6757C8] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#5143AE] disabled:opacity-60"
                 >
-                  {submitting ? "Submitting proposal..." : "Submit Milestone Proposal"}
+                  {submitting ? "Submitting proposal..." : "Submit Proposal"}
                 </button>
               </form>
             )}

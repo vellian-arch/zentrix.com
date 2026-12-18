@@ -1681,11 +1681,17 @@ function createAgreementForApplication(
   const app = state.applications.find((a) => a.id === appId);
   if (!app) return null;
 
-  const totalAmount = Number(app.proposedRate) || 4000;
   const commissionPct = state.platformSettings?.platformCommissionRate ?? 40;
   const freelancerPct = Math.max(0, 100 - commissionPct);
-  const platformCommissionAmount = Math.round((totalAmount * commissionPct) / 100);
-  const freelancerGrossAmount = totalAmount - platformCommissionAmount;
+  // New applications quote the freelancer's desired payout. Legacy applications
+  // without this field retain their original gross client bid for compatibility.
+  const freelancerGrossAmount = app.freelancerPayoutQuote !== undefined
+    ? Math.round(app.freelancerPayoutQuote)
+    : Math.round((Number(app.proposedRate) || 4000) * freelancerPct / 100);
+  const totalAmount = app.freelancerPayoutQuote !== undefined
+    ? Math.round(freelancerGrossAmount / (freelancerPct / 100))
+    : Math.round(Number(app.proposedRate) || 4000);
+  const platformCommissionAmount = totalAmount - freelancerGrossAmount;
   // These are the client's two funding milestones. Freelancer earnings remain
   // separately calculated as 60% of the gross agreement value and are held
   // until the approved-delivery payout gate below is satisfied.
@@ -2253,6 +2259,37 @@ async function executeHackathonWinnerPayouts(
   return false;
 }
 
+function calculateClientProjectPrice(
+  freelancerPayout: number,
+  commissionPercentage: number
+): number {
+  const freelancerShare = Math.max(1, 100 - commissionPercentage);
+  return Math.round(freelancerPayout / (freelancerShare / 100));
+}
+
+function sanitizeApplicationForViewer(
+  application: JobApplication,
+  viewerRole: UserRole,
+  commissionPercentage: number
+): JobApplication {
+  if (viewerRole === "ADMIN") return application;
+  const { freelancerPayoutQuote, ...publicApplication } = application;
+  if (viewerRole === "FREELANCER") {
+    return {
+      ...publicApplication,
+      proposedRate: freelancerPayoutQuote !== undefined
+        ? freelancerPayoutQuote
+        : Math.round(application.proposedRate * ((100 - commissionPercentage) / 100)),
+    };
+  }
+  return {
+    ...publicApplication,
+    proposedRate: freelancerPayoutQuote !== undefined
+      ? calculateClientProjectPrice(freelancerPayoutQuote, commissionPercentage)
+      : application.proposedRate,
+  };
+}
+
 function sanitizeAgreementForViewer(
   agr: ProjectAgreement,
   viewerRole: UserRole
@@ -2456,7 +2493,13 @@ function sanitizeStateForViewer(
       platformCommissionRate: 0,
     },
     jobs: visibleJobs,
-    applications: visibleApplications,
+    applications: visibleApplications.map((application) =>
+      sanitizeApplicationForViewer(
+        application,
+        viewer.role,
+        state.platformSettings?.platformCommissionRate ?? 40
+      )
+    ),
     agreements: visibleAgreements.map((agr) =>
       sanitizeAgreementForViewer(agr, viewer.role)
     ),
@@ -3415,6 +3458,7 @@ async function startServer() {
       freelancerEmail: freelancer.email,
       freelancerHeadline: freelancerProfile.headline || "Independent Specialist",
       proposedRate: Math.round(rateNum),
+      freelancerPayoutQuote: Math.round(rateNum),
       currency: job.currency,
       estimatedDays: Math.round(daysNum),
       coverNote: cleanNote,
@@ -3426,7 +3470,13 @@ async function startServer() {
     state.applications.unshift(appItem);
     job.applicationsCount += 1;
     saveStore(state);
-    res.status(201).json({ application: appItem });
+    res.status(201).json({
+      application: sanitizeApplicationForViewer(
+        appItem,
+        freelancer.role,
+        state.platformSettings?.platformCommissionRate ?? 40
+      ),
+    });
   });
 
   app.patch("/api/applications/:applicationId/status", (req, res) => {
@@ -3468,7 +3518,11 @@ async function startServer() {
 
     saveStore(state);
     res.json({
-      application: appItem,
+      application: sanitizeApplicationForViewer(
+        appItem,
+        user.role,
+        state.platformSettings?.platformCommissionRate ?? 40
+      ),
       agreement: agreement ? sanitizeAgreementForViewer(agreement, user.role) : null,
     });
   });

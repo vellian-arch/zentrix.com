@@ -145,6 +145,8 @@ export interface JobApplication {
   freelancerEmail: string;
   freelancerHeadline: string;
   proposedRate: number;
+  /** Private freelancer's requested payout for new applications. */
+  freelancerPayoutQuote?: number;
   currency: string;
   estimatedDays: number;
   coverNote: string;

@@ -469,6 +469,7 @@ export default function CompanyWorkspace() {
                   <p className="font-mono text-base font-bold tabular-nums text-[#1C2459]">
                     ${app.proposedRate.toLocaleString()} {app.currency}
                   </p>
+                  <p className="text-xs text-[#59617F]">Project price</p>
                   <p className="text-xs text-[#59617F] tabular-nums">
                     {app.estimatedDays} days · Status: {app.status}
                   </p>

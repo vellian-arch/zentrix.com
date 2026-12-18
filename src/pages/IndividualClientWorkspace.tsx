@@ -420,9 +420,12 @@ export default function IndividualClientWorkspace() {
                       {app.freelancerName}
                     </h2>
                   </div>
-                  <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
-                    ${app.proposedRate.toLocaleString()} · {app.status}
-                  </p>
+                  <div className="text-right">
+                    <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
+                      ${app.proposedRate.toLocaleString()} {app.currency}
+                    </p>
+                    <p className="text-xs text-[#59617F]">Project price · {app.status}</p>
+                  </div>
                 </div>
                 <p className="mt-2 text-sm text-[#59617F]">{app.coverNote}</p>
                 {app.status !== "ACCEPTED" && (
