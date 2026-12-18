@@ -293,6 +293,7 @@ export interface NotificationItem {
   category: "PAYMENT" | "AGREEMENT" | "DELIVERY" | "DISPUTE" | "SYSTEM";
   read: boolean;
   createdAt: string;
+  recipientUserIds?: string[];
 }
 
 export interface HackathonJudgingCriterion {
