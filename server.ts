@@ -135,11 +135,17 @@ interface AuthSecretsStore {
   userPasswordHashes: Record<string, string>;
   tokenVersions: Record<string, number>;
   passwordResetTokens: Record<string, PasswordResetRecord>;
+  emailVerificationTokens: Record<string, PasswordResetRecord>;
 }
 
 function loadAuthSecrets(): AuthSecretsStore {
   if (!fs.existsSync(AUTH_FILE)) {
-    return { userPasswordHashes: {}, tokenVersions: {}, passwordResetTokens: {} };
+    return {
+      userPasswordHashes: {},
+      tokenVersions: {},
+      passwordResetTokens: {},
+      emailVerificationTokens: {},
+    };
   }
   let parsed: AuthSecretsStore;
   try {
@@ -156,11 +162,64 @@ function loadAuthSecrets(): AuthSecretsStore {
     userPasswordHashes: parsed.userPasswordHashes ?? {},
     tokenVersions: parsed.tokenVersions ?? {},
     passwordResetTokens: parsed.passwordResetTokens ?? {},
+    emailVerificationTokens: parsed.emailVerificationTokens ?? {},
   };
 }
 
 function saveAuthSecrets(secrets: AuthSecretsStore): void {
   writeJsonAtomically(AUTH_FILE, secrets);
+}
+
+function isTransactionalEmailConfigured(): boolean {
+  return Boolean(
+    process.env.RESEND_API_KEY?.trim() &&
+      process.env.EMAIL_FROM?.trim()
+  );
+}
+
+async function sendTransactionalEmail(input: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.EMAIL_FROM?.trim();
+  if (!apiKey || !from) {
+    throw new Error("Transactional email is not configured. Set RESEND_API_KEY and EMAIL_FROM.");
+  }
+  const endpoint =
+    process.env.RESEND_API_BASE_URL?.trim() || "https://api.resend.com/emails";
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [input.to],
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+      ...(process.env.EMAIL_REPLY_TO?.trim()
+        ? { reply_to: process.env.EMAIL_REPLY_TO.trim() }
+        : {}),
+    }),
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new Error(`Transactional email provider returned ${response.status}: ${detail}`);
+  }
+}
+
+function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function getSessionSecret(): string {
@@ -3002,6 +3061,13 @@ async function startServer() {
     if (allowedRoles && !allowedRoles.includes(user.role)) {
       res.status(403).json({
         message: "You do not have permission to perform this operation.",
+      });
+      return null;
+    }
+    if (user.role !== "ADMIN" && user.emailVerified !== true) {
+      res.status(403).json({
+        code: "EMAIL_VERIFICATION_REQUIRED",
+        message: "Verify your email address before using this feature.",
       });
       return null;
     }
