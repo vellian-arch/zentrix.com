@@ -44,8 +44,11 @@ export default function IndividualClientWorkspace() {
   const clientJobs = (data?.jobs ?? []).filter(
     (j) => j.ownerType === "INDIVIDUAL_CLIENT" && Boolean(myUserId && j.clientUserId === myUserId)
   );
+  const clientJobIds = new Set(clientJobs.map((job) => job.id));
   const clientApps = (data?.applications ?? []).filter(
-    (a) => a.ownerType === "INDIVIDUAL_CLIENT"
+    (a) =>
+      a.ownerType === "INDIVIDUAL_CLIENT" &&
+      clientJobIds.has(a.jobId)
   );
   const clientAgreements = (data?.agreements ?? []).filter(
     (a) => a.ownerType === "INDIVIDUAL_CLIENT"
