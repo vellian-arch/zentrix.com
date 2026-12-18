@@ -1686,6 +1686,9 @@ function createAgreementForApplication(
   const freelancerPct = Math.max(0, 100 - commissionPct);
   const platformCommissionAmount = Math.round((totalAmount * commissionPct) / 100);
   const freelancerGrossAmount = totalAmount - platformCommissionAmount;
+  // These are the client's two funding milestones. Freelancer earnings remain
+  // separately calculated as 60% of the gross agreement value and are held
+  // until the approved-delivery payout gate below is satisfied.
   const upfrontAmount = Math.round(totalAmount * 0.4);
   const completionAmount = totalAmount - upfrontAmount;
   const deadline = new Date(
@@ -1875,32 +1878,33 @@ function applyHackathonFunding(
 
 async function executeAgreementPayout(
   state: StoreState,
-  agr: ProjectAgreement,
-  options?: { forceManualRetry?: boolean }
+  agr: ProjectAgreement
 ): Promise<boolean> {
-  const forceRetry = Boolean(options?.forceManualRetry);
-  const allPaid = agr.installments.every((i) => i.paidAt !== null);
-  const hasPaidInstallment = agr.installments.some((i) => i.paidAt !== null);
+  const allPaid = agr.installments.length > 0 &&
+    agr.installments.every((i) => i.paidAt !== null);
+  const latestSubmission = agr.submissions[0];
+  const hasClientApprovedSubmission =
+    agr.deliveryStatus === "APPROVED" &&
+    latestSubmission?.status === "APPROVED";
   const hasOpenDispute = state.disputes.some(
     (d) =>
       d.agreementId === agr.id &&
       (d.status === "OPEN" || d.status === "UNDER_REVIEW")
   );
 
-  if (agr.payoutStatus === "DISPATCHED") {
+  // No early, partial, admin-forced, or milestone payout is permitted.
+  // Both client funding milestones and the latest submitted deliverable
+  // must be confirmed before the full freelancer share can be dispatched.
+  if (
+    agr.payoutStatus === "DISPATCHED" ||
+    hasOpenDispute ||
+    !allPaid ||
+    !hasClientApprovedSubmission ||
+    agr.status === "DISPUTED" ||
+    agr.status === "REFUNDED"
+  ) {
     return false;
   }
-  if (hasOpenDispute) {
-    return false;
-  }
-  if (!forceRetry && (!allPaid || agr.deliveryStatus !== "APPROVED")) {
-    return false;
-  }
-  if (forceRetry && !hasPaidInstallment) {
-    return false;
-  }
-
-  agr.status = "COMPLETED";
   const payoutDest = state.payoutAccounts.find(
     (p) => p.userId === agr.freelancerId && p.payoutsEnabled
   );
@@ -2030,6 +2034,7 @@ async function executeAgreementPayout(
     return false;
   }
 
+  agr.status = "COMPLETED";
   agr.payoutStatus = "DISPATCHED";
   agr.payoutDispatchedAt = now;
   agr.payoutDestinationLabel = payoutDest.recipientLabel;
@@ -3971,7 +3976,7 @@ async function startServer() {
     res.status(201).json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
   });
 
-  app.post("/api/agreements/:agreementId/review", (req, res) => {
+  app.post("/api/agreements/:agreementId/review", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
@@ -4003,6 +4008,11 @@ async function startServer() {
       latest.reviewedAt = new Date().toISOString();
     }
     agr.deliveryStatus = decision;
+    if (decision === "APPROVED") {
+      // This dispatches only when all client funding is captured and the
+      // latest submission is explicitly approved; otherwise funds stay held.
+      await executeAgreementPayout(state, agr);
+    }
     addNotification(
       state,
       decision === "APPROVED" ? "Deliverable approved" : "Revision requested",
@@ -4248,13 +4258,19 @@ async function startServer() {
       res.status(400).json({ message: "Disputed or refunded agreements cannot have payouts retried." });
       return;
     }
-    if (agr.payoutStatus === "DISPATCHED") {
-      res.status(400).json({ message: "Payout has already been dispatched." });
+    if (
+      agr.deliveryStatus !== "APPROVED" ||
+      agr.submissions[0]?.status !== "APPROVED" ||
+      !agr.installments.length ||
+      !agr.installments.every((i) => i.paidAt !== null)
+    ) {
+      res.status(400).json({
+        message: "Payout retry is allowed only after all client payments are captured and the latest project submission is approved.",
+      });
       return;
     }
-    const hasPaidInstallment = agr.installments.some((i) => i.paidAt !== null);
-    if (!hasPaidInstallment) {
-      res.status(400).json({ message: "No funded escrow installments to dispatch." });
+    if (agr.payoutStatus === "DISPATCHED") {
+      res.status(400).json({ message: "Payout has already been dispatched." });
       return;
     }
     const payoutDest = state.payoutAccounts.find(
@@ -4267,9 +4283,7 @@ async function startServer() {
       return;
     }
 
-    const dispatched = await executeAgreementPayout(state, agr, {
-      forceManualRetry: true,
-    });
+    const dispatched = await executeAgreementPayout(state, agr);
     saveStore(state);
     if (!dispatched) {
       res.status(502).json({
