@@ -17,6 +17,8 @@ The server migrates existing `data/zentrix-store.json`, `data/zentrix-auth.json`
 
 The health endpoint `/api/health` reports `persistentStorageConfigured: true` when the environment variable is set. This flag confirms configuration, not the disk's backup status.
 
+**Important production limit:** the current application store is a single JSON state file. A persistent disk protects it from redeploys, but it does not provide database transactions or safe multi-instance concurrent writes. Keep the service at one instance for now. Before enabling live money movement or scaling, migrate marketplace and payment state to PostgreSQL with transactional updates and idempotent payment records.
+
 ## Transactional email
 
 ZENTRIX uses the Resend email API for email verification and password-reset links.
