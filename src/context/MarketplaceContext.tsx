@@ -114,6 +114,7 @@ interface MarketplaceContextValue {
     availability: "AVAILABLE" | "LIMITED" | "BOOKED";
     githubHandle: string;
     websiteUrl: string;
+    avatarUrl: string;
   }) => Promise<void>;
   addSkill: (payload: {
     name: string;
@@ -664,6 +665,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     availability: "AVAILABLE" | "LIMITED" | "BOOKED";
     githubHandle: string;
     websiteUrl: string;
+    avatarUrl: string;
   }) => {
     await authedJson("/api/freelancer/profile", {
       method: "PUT",
