@@ -10,6 +10,7 @@ import type {
   FreelancerProfile,
   HackathonEvent,
   HackathonSubmissionEntry,
+  JobApplication,
   JobListing,
   PaymentDispute,
   PaymentProvider,
