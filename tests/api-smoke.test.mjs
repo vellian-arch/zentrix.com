@@ -182,6 +182,38 @@ test(
       const verifiedPublicJobs = await api("/api/jobs");
       assert.ok(verifiedPublicJobs.data.data.some((job) => job.id === jobId));
 
+      const hackathonResult = await api("/api/hackathons", {
+        token: companyToken,
+        method: "POST",
+        body: {
+          title: "Smoke Test Engineering Challenge",
+          track: "Platform Engineering",
+          prizePool: 5000,
+          format: "REMOTE",
+          summary: "Validate participant registration and submission access.",
+        },
+      });
+      assert.equal(hackathonResult.response.status, 201, JSON.stringify(hackathonResult.data));
+      const hackathonId = hackathonResult.data.hackathon.id;
+      const blockedClientRegistration = await api(`/api/hackathons/${hackathonId}/register`, {
+        token: outsiderToken,
+        method: "POST",
+        body: { teamName: "Client Team", trackChoice: "Platform Engineering" },
+      });
+      assert.equal(blockedClientRegistration.response.status, 403);
+      const freelancerRegistration = await api(`/api/hackathons/${hackathonId}/register`, {
+        token: freelancerToken,
+        method: "POST",
+        body: { teamName: "Smoke Engineers", trackChoice: "Platform Engineering" },
+      });
+      assert.equal(freelancerRegistration.response.status, 200);
+      const freelancerSubmission = await api(`/api/hackathons/${hackathonId}/submit`, {
+        token: freelancerToken,
+        method: "POST",
+        body: { repoUrl: "https://github.com/example/hackathon-smoke" },
+      });
+      assert.equal(freelancerSubmission.response.status, 200);
+
       const profileUpdate = await api("/api/freelancer/profile", {
         token: freelancerToken,
         method: "PUT",
@@ -272,6 +304,13 @@ test(
       assert.equal(accepted.data.agreement.totalAmount, 2000);
       assert.equal(accepted.data.agreement.freelancerGrossAmount, 0);
 
+      const rejectAfterAcceptance = await api(`/api/applications/${applicationId}/status`, {
+        token: companyToken,
+        method: "PATCH",
+        body: { status: "REJECTED" },
+      });
+      assert.equal(rejectAfterAcceptance.response.status, 409);
+
       const clientConfirm = await api(`/api/agreements/${agreementId}/confirm`, {
         token: companyToken,
         method: "POST",
@@ -286,6 +325,13 @@ test(
       });
       assert.equal(freelancerConfirm.response.status, 200);
       assert.equal(freelancerConfirm.data.agreement.status, "ACTIVE");
+
+      const missingArtifact = await api(`/api/agreements/${agreementId}/deliver`, {
+        token: freelancerToken,
+        method: "POST",
+        body: { message: "The implementation is complete." },
+      });
+      assert.equal(missingArtifact.response.status, 400);
 
       const delivery = await api(`/api/agreements/${agreementId}/deliver`, {
         token: freelancerToken,
