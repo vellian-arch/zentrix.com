@@ -324,53 +324,70 @@ export default function CompaniesPage() {
                   </div>
                 )}
 
-                <form onSubmit={handleAddReview} className="mt-4 space-y-2.5 border-t border-[#DCE5F5] pt-4">
-                  <p className="text-xs font-semibold text-[#1C2459]">
-                    Share a contractor review
-                  </p>
-                  <div className="grid grid-cols-[1fr_110px] gap-2">
-                    <input
-                      type="text"
-                      value={projectTitle}
-                      onChange={(e) => setProjectTitle(e.target.value)}
-                      placeholder="Project / scope title"
-                      className="h-9 rounded-lg border border-[#DCE5F5] px-3 text-xs text-[#1C2459]"
-                    />
-                    <select
-                      aria-label="Rating"
-                      value={rating}
-                      onChange={(e) => setRating(e.target.value)}
-                      className="h-9 rounded-lg border border-[#DCE5F5] bg-white px-2 text-xs font-semibold text-[#1C2459]"
-                    >
-                      <option value="5">5.0 ★</option>
-                      <option value="4.5">4.5 ★</option>
-                      <option value="4">4.0 ★</option>
-                    </select>
-                  </div>
-                  <textarea
-                    rows={2}
-                    required
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="Comment on spec clarity, review cadence, and payout speed..."
-                    className="w-full rounded-lg border border-[#DCE5F5] p-2.5 text-xs text-[#1C2459]"
-                  />
-                  {reviewNotice && (
-                    <p className="text-xs font-semibold text-[#16A34A]">{reviewNotice}</p>
-                  )}
-                  {reviewError && (
-                    <p className="text-xs font-semibold text-[#DC2626]" role="alert">
-                      {reviewError}
+                {!data?.authenticated ? (
+                  <div className="mt-4 border-t border-[#DCE5F5] pt-4 text-xs">
+                    <p className="font-semibold text-[#1C2459]">
+                      Share a contractor review
                     </p>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="rounded-lg bg-[#1C2459] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121940] disabled:opacity-60"
-                  >
-                    {busy ? "Publishing..." : "Post Review"}
-                  </button>
-                </form>
+                    <p className="mt-1 text-[#59617F]">
+                      Sign in with your ZENTRIX account to publish a verified review.
+                    </p>
+                    <Link
+                      to="/login?next=/companies"
+                      className="mt-3 inline-flex rounded-lg bg-[#1C2459] px-3.5 py-2 text-xs font-semibold text-white"
+                    >
+                      Sign in to review
+                    </Link>
+                  </div>
+                ) : (
+                  <form onSubmit={handleAddReview} className="mt-4 space-y-2.5 border-t border-[#DCE5F5] pt-4">
+                    <p className="text-xs font-semibold text-[#1C2459]">
+                      Share a contractor review
+                    </p>
+                    <div className="grid grid-cols-[1fr_110px] gap-2">
+                      <input
+                        type="text"
+                        value={projectTitle}
+                        onChange={(e) => setProjectTitle(e.target.value)}
+                        placeholder="Project / scope title"
+                        className="h-9 rounded-lg border border-[#DCE5F5] px-3 text-xs text-[#1C2459]"
+                      />
+                      <select
+                        aria-label="Rating"
+                        value={rating}
+                        onChange={(e) => setRating(e.target.value)}
+                        className="h-9 rounded-lg border border-[#DCE5F5] bg-white px-2 text-xs font-semibold text-[#1C2459]"
+                      >
+                        <option value="5">5.0 ★</option>
+                        <option value="4.5">4.5 ★</option>
+                        <option value="4">4.0 ★</option>
+                      </select>
+                    </div>
+                    <textarea
+                      rows={2}
+                      required
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      placeholder="Comment on spec clarity, review cadence, and payout speed..."
+                      className="w-full rounded-lg border border-[#DCE5F5] p-2.5 text-xs text-[#1C2459]"
+                    />
+                    {reviewNotice && (
+                      <p className="text-xs font-semibold text-[#16A34A]">{reviewNotice}</p>
+                    )}
+                    {reviewError && (
+                      <p className="text-xs font-semibold text-[#DC2626]" role="alert">
+                        {reviewError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-lg bg-[#1C2459] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121940] disabled:opacity-60"
+                    >
+                      {busy ? "Publishing..." : "Post Review"}
+                    </button>
+                  </form>
+                )}
               </div>
             </aside>
           )}

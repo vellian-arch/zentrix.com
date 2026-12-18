@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Award,
@@ -32,6 +33,7 @@ function escrowSummaryLabel(status: HackathonEvent["sponsorEscrowStatus"]) {
 
 export default function HackathonsPage() {
   const { data, registerHackathon, submitHackathonEntry } = useMarketplace();
+  const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "ACTIVE" | "UPCOMING" | "COMPLETED"
   >("ALL");
@@ -381,7 +383,13 @@ export default function HackathonsPage() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setActiveModal(hack)}
+                      onClick={() => {
+                        if (!data?.authenticated) {
+                          navigate("/login?next=/hackathons");
+                          return;
+                        }
+                        setActiveModal(hack);
+                      }}
                       className="rounded-lg bg-[#FF7138] px-4 py-2.5 text-sm font-bold text-[#1C2459] transition-colors hover:bg-[#FF8452]"
                     >
                       Register for Sprint

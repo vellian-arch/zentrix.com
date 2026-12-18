@@ -29,13 +29,13 @@ function currentPayPalCredsHash(): string {
 
 export function resolvePayPalEnv(settingMode?: "SANDBOX" | "LIVE"): "sandbox" | "live" {
   const credsHash = currentPayPalCredsHash();
-  if (cachedPayPalEnv && cachedPayPalEnv.credsHash === credsHash) {
-    return cachedPayPalEnv.env;
-  }
   if (settingMode === "LIVE") return "live";
   const envMode = envTrim("PAYPAL_MODE").toLowerCase();
   if (envMode === "live") return "live";
   if (envMode === "sandbox") return "sandbox";
+  if (cachedPayPalEnv && cachedPayPalEnv.credsHash === credsHash) {
+    return cachedPayPalEnv.env;
+  }
   return "sandbox";
 }
 
@@ -276,8 +276,13 @@ async function authenticatePayPal(
 
   const credsHash = currentPayPalCredsHash();
   const preferred = resolvePayPalEnv(settingMode);
-  const attempts: ("sandbox" | "live")[] =
-    preferred === "live" ? ["live", "sandbox"] : ["sandbox", "live"];
+  const envMode = envTrim("PAYPAL_MODE").toLowerCase();
+  const strictLive = envMode === "live" || settingMode === "LIVE";
+  const attempts: ("sandbox" | "live")[] = strictLive
+    ? ["live"]
+    : preferred === "live"
+      ? ["live", "sandbox"]
+      : ["sandbox", "live"];
 
   const auth = Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64");
   let lastError = "Failed to authenticate with PayPal API.";
@@ -303,8 +308,12 @@ async function authenticatePayPal(
     }
     lastError =
       json.error_description || json.error || "Failed to authenticate with PayPal API.";
-    if (res.status !== 401 && json.error !== "invalid_client") {
-      throw new Error(lastError);
+    if (strictLive || (res.status !== 401 && json.error !== "invalid_client")) {
+      throw new Error(
+        strictLive
+          ? `PayPal live authentication failed: ${lastError}`
+          : lastError
+      );
     }
   }
 

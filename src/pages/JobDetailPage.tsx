@@ -1,20 +1,24 @@
 import React, { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Bookmark, CheckCircle2 } from "lucide-react";
 import PublicShell from "../components/PublicShell";
 import { useMarketplace } from "../context/MarketplaceContext";
 
 export default function JobDetailPage() {
   const { jobId } = useParams();
+  const navigate = useNavigate();
   const { data, loading, toggleBookmark, applyToJob } = useMarketplace();
 
+  const currentUser = data?.authenticated ? data.currentUser : null;
   const job = (data?.jobs ?? []).find((j) => j.id === jobId);
-  const existingApp = (data?.applications ?? []).find(
-    (a) =>
-      a.jobId === jobId &&
-      a.freelancerId === (data?.currentUser?.id || "user_freelancer_1") &&
-      a.status !== "WITHDRAWN"
-  );
+  const existingApp = currentUser
+    ? (data?.applications ?? []).find(
+        (a) =>
+          a.jobId === jobId &&
+          a.freelancerId === currentUser.id &&
+          a.status !== "WITHDRAWN"
+      )
+    : undefined;
 
   const [proposedRate, setProposedRate] = useState("5000");
   const [estimatedDays, setEstimatedDays] = useState("21");
@@ -114,7 +118,13 @@ export default function JobDetailPage() {
 
               <button
                 type="button"
-                onClick={() => void toggleBookmark(job.id)}
+                onClick={() => {
+                  if (!currentUser) {
+                    navigate(`/login?next=${encodeURIComponent(`/jobs/${job.id}`)}`);
+                    return;
+                  }
+                  void toggleBookmark(job.id);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE5F5] px-3 py-1.5 text-xs font-semibold text-[#1C2459] hover:border-[#6757C8]"
               >
                 <Bookmark
@@ -197,7 +207,39 @@ export default function JobDetailPage() {
               ZENTRIX splits approved agreements into 40% kickoff and 60% delivery approval.
             </p>
 
-            {existingApp || success ? (
+            {!currentUser ? (
+              <div className="mt-6 rounded-xl border border-[#DCE5F5] bg-[#EAF6FF]/70 p-5">
+                <p className="text-sm font-semibold text-[#1C2459]">
+                  Sign in to submit a proposal
+                </p>
+                <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
+                  Create a Freelancer account or sign in to propose milestones, confirm agreements, and receive automated payouts.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2.5">
+                  <Link
+                    to={`/login?next=${encodeURIComponent(`/jobs/${job.id}`)}`}
+                    className="rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Sign in
+                  </Link>
+                  <Link
+                    to={`/register?role=FREELANCER&next=${encodeURIComponent(`/jobs/${job.id}`)}`}
+                    className="rounded-lg bg-[#6757C8] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Create Freelancer Account
+                  </Link>
+                </div>
+              </div>
+            ) : currentUser.role !== "FREELANCER" ? (
+              <div className="mt-6 rounded-xl border border-[#DCE5F5] bg-[#F4F7FF] p-5">
+                <p className="text-sm font-semibold text-[#1C2459]">
+                  Freelancer account required to bid
+                </p>
+                <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
+                  You are currently signed in as {currentUser.firstName} ({currentUser.role.toLowerCase().replaceAll("_", " ")}). Proposals can only be submitted from a Freelancer account.
+                </p>
+              </div>
+            ) : existingApp || success ? (
               <div className="mt-6 rounded-xl border border-[#DCE5F5] bg-[#EAF6FF] p-5">
                 <p className="text-sm font-semibold text-[#1C2459]">
                   Proposal submitted

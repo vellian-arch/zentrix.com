@@ -1,30 +1,34 @@
 import React, { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
-import { Menu, X } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { LogOut, Menu, X } from "lucide-react";
 import { useMarketplace } from "../context/MarketplaceContext";
-
-function getWorkspacePath(role?: string) {
-  if (role === "ADMIN") return "/admin";
-  if (role === "COMPANY") return "/company";
-  if (role === "INDIVIDUAL_CLIENT") return "/individual-client";
-  return "/dashboard";
-}
+import { workspaceForRole } from "./ProtectedRoute";
 
 export default function PublicShell({ children }: { children: React.ReactNode }) {
-  const { data } = useMarketplace();
+  const { data, logout, adminLogout } = useMarketplace();
   const location = useLocation();
+  const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const currentUser = data?.currentUser;
-  const workspacePath = getWorkspacePath(currentUser?.role);
+  const currentUser = data?.authenticated ? data.currentUser : null;
+  const workspacePath = workspaceForRole(currentUser?.role);
 
   const navItems = [
     { label: "Opportunities", to: "/jobs" },
     { label: "Companies", to: "/companies" },
     { label: "Projects", to: "/repositories" },
     { label: "Hackathons", to: "/hackathons" },
-    { label: "Sign in", to: "/login" },
   ];
+
+  async function handleSignOut() {
+    if (currentUser?.role === "ADMIN") {
+      await adminLogout();
+    } else {
+      await logout();
+    }
+    setMobileOpen(false);
+    navigate("/");
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F4F7FF] text-[#1C2459]">
@@ -63,12 +67,43 @@ export default function PublicShell({ children }: { children: React.ReactNode })
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
-            <Link
-              to={currentUser ? workspacePath : "/register"}
-              className="hidden rounded-lg bg-[#1C2459] px-4 py-2 text-sm font-semibold text-[#D8F04A] transition-colors hover:bg-[#121940] whitespace-nowrap shrink-0 sm:inline-flex"
-            >
-              {currentUser ? "Open Workspace" : "Join ZENTRIX"}
-            </Link>
+            {currentUser ? (
+              <>
+                <span className="hidden text-xs font-medium text-[#59617F] lg:inline">
+                  {currentUser.firstName} {currentUser.lastName}
+                </span>
+                <Link
+                  to={workspacePath}
+                  className="hidden rounded-lg bg-[#1C2459] px-4 py-2 text-sm font-semibold text-[#D8F04A] transition-colors hover:bg-[#121940] whitespace-nowrap shrink-0 sm:inline-flex"
+                >
+                  Open Workspace
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="hidden items-center gap-1.5 rounded-lg border border-[#DCE5F5] bg-white px-3 py-2 text-xs font-semibold text-[#1C2459] transition-colors hover:border-[#FF7138] whitespace-nowrap shrink-0 sm:inline-flex"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign out</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className="hidden rounded-lg border border-[#DCE5F5] bg-white px-4 py-2 text-sm font-semibold text-[#1C2459] transition-colors hover:border-[#6757C8] whitespace-nowrap shrink-0 sm:inline-flex"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  to="/register"
+                  className="hidden rounded-lg bg-[#1C2459] px-4 py-2 text-sm font-semibold text-[#D8F04A] transition-colors hover:bg-[#121940] whitespace-nowrap shrink-0 sm:inline-flex"
+                >
+                  Create account
+                </Link>
+              </>
+            )}
+
             <button
               type="button"
               aria-label="Toggle navigation menu"
@@ -93,13 +128,41 @@ export default function PublicShell({ children }: { children: React.ReactNode })
                   {item.label}
                 </Link>
               ))}
-              <Link
-                to={currentUser ? workspacePath : "/register"}
-                onClick={() => setMobileOpen(false)}
-                className="mt-2 inline-flex justify-center rounded-lg bg-[#1C2459] px-4 py-2.5 text-sm font-semibold text-white"
-              >
-                {currentUser ? "Open Workspace" : "Join ZENTRIX"}
-              </Link>
+              {currentUser ? (
+                <>
+                  <Link
+                    to={workspacePath}
+                    onClick={() => setMobileOpen(false)}
+                    className="mt-2 inline-flex justify-center rounded-lg bg-[#1C2459] px-4 py-2.5 text-sm font-semibold text-[#D8F04A]"
+                  >
+                    Open Workspace
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="inline-flex justify-center rounded-lg border border-[#DCE5F5] px-4 py-2.5 text-sm font-semibold text-[#1C2459]"
+                  >
+                    Sign out ({currentUser.firstName})
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    to="/login"
+                    onClick={() => setMobileOpen(false)}
+                    className="mt-2 inline-flex justify-center rounded-lg border border-[#DCE5F5] px-4 py-2.5 text-sm font-semibold text-[#1C2459]"
+                  >
+                    Sign in
+                  </Link>
+                  <Link
+                    to="/register"
+                    onClick={() => setMobileOpen(false)}
+                    className="inline-flex justify-center rounded-lg bg-[#1C2459] px-4 py-2.5 text-sm font-semibold text-[#D8F04A]"
+                  >
+                    Create account
+                  </Link>
+                </>
+              )}
             </nav>
           </div>
         )}
@@ -172,9 +235,29 @@ export default function PublicShell({ children }: { children: React.ReactNode })
         <div className="border-t border-[#DCE5F5] px-5 py-4 text-xs text-[#59617F] sm:px-8 lg:px-12">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
             <span>© 2026 ZENTRIX. All rights reserved.</span>
-            <Link to="/login" className="font-medium text-[#1C2459] hover:underline">
-              Switch account or sign in
-            </Link>
+            {currentUser ? (
+              <div className="flex items-center gap-4">
+                <Link to={workspacePath} className="font-medium text-[#1C2459] hover:underline">
+                  Open Workspace
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="font-medium text-[#59617F] hover:text-[#1C2459] hover:underline"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-4">
+                <Link to="/login" className="font-medium text-[#1C2459] hover:underline">
+                  Sign in
+                </Link>
+                <Link to="/register" className="font-medium text-[#6757C8] hover:underline">
+                  Create account
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </footer>

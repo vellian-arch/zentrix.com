@@ -55,7 +55,7 @@ export default function HomePage() {
   const companies = data?.companies ?? [];
   const featuredCompanies = companies.slice(0, 3);
   const agreements = data?.agreements ?? [];
-  const portfolio = data?.freelancerProfile.portfolio ?? [];
+  const portfolio = data?.publicPortfolio ?? data?.freelancerProfile.portfolio ?? [];
   const featuredRepo = portfolio[0];
 
   const kickoffAmount = Math.round(sampleBudget * 0.4);
@@ -603,7 +603,7 @@ export default function HomePage() {
                 Bring your next build into focus.
               </h2>
               <p className="mt-3 text-sm leading-6 text-[#59617F]">
-                Explore active developer portfolios and hackathons, or sign in to test live proposals, checkouts, and payouts.
+                Explore active developer portfolios and hackathons, or create your account to launch live projects, milestone checkouts, and automated payouts.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">

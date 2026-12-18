@@ -379,9 +379,12 @@ export interface StoreState {
   currentUserId: string;
   platformSettings: PlatformSettings;
   freelancerProfile: FreelancerProfile;
+  freelancerProfiles?: Record<string, FreelancerProfile>;
+  publicPortfolio?: PortfolioItem[];
   companies: CompanyOrganization[];
   jobs: JobListing[];
   bookmarks: string[];
+  bookmarksByUser?: Record<string, string[]>;
   applications: JobApplication[];
   agreements: ProjectAgreement[];
   payoutAccounts: PayoutAccount[];

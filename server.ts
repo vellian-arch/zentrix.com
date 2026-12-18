@@ -7,11 +7,13 @@ import { createServer as createViteServer } from "vite";
 import type {
   ApplicationStatus,
   CompanyOrganization,
+  FreelancerProfile,
   HackathonEvent,
   HackathonSubmissionEntry,
   JobListing,
   PaymentDispute,
   PaymentProvider,
+  PortfolioItem,
   ProjectAgreement,
   StoreState,
   UserAccount,
@@ -60,8 +62,9 @@ function resolveDataPath(primary: string, fallback: string): string {
 
 const STORE_FILE = resolveDataPath(PRIMARY_STORE_FILE, FALLBACK_STORE_FILE);
 const AUTH_FILE = resolveDataPath(PRIMARY_AUTH_FILE, FALLBACK_AUTH_FILE);
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const SESSION_COOKIE_NAME = "zentrix_session";
+const SESSION_TTL_SECONDS = 12 * 60 * 60;
+let cachedSessionSecret: string | null = null;
 
 interface PasswordResetRecord {
   userId: string;
@@ -69,6 +72,7 @@ interface PasswordResetRecord {
 }
 
 interface AuthSecretsStore {
+  sessionSigningKey?: string;
   adminCredentialHash?: string;
   userPasswordHashes: Record<string, string>;
   tokenVersions: Record<string, number>;
@@ -80,6 +84,7 @@ function loadAuthSecrets(): AuthSecretsStore {
     if (fs.existsSync(AUTH_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) as AuthSecretsStore;
       return {
+        sessionSigningKey: parsed.sessionSigningKey,
         adminCredentialHash: parsed.adminCredentialHash,
         userPasswordHashes: parsed.userPasswordHashes ?? {},
         tokenVersions: parsed.tokenVersions ?? {},
@@ -98,6 +103,24 @@ function saveAuthSecrets(secrets: AuthSecretsStore): void {
   } catch {
     // Ignore ephemeral write error
   }
+}
+
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (cachedSessionSecret) return cachedSessionSecret;
+
+  const secrets = loadAuthSecrets();
+  if (secrets.sessionSigningKey && secrets.sessionSigningKey.length >= 32) {
+    cachedSessionSecret = secrets.sessionSigningKey;
+    return cachedSessionSecret;
+  }
+
+  const generated = crypto.randomBytes(32).toString("hex");
+  secrets.sessionSigningKey = generated;
+  saveAuthSecrets(secrets);
+  cachedSessionSecret = generated;
+  return generated;
 }
 
 function getTokenVersion(userId: string, secrets?: AuthSecretsStore): number {
@@ -158,12 +181,6 @@ function verifyAdminPasscode(passcode: string): boolean {
   return false;
 }
 
-const SHOWCASE_PERSONA_IDS: Record<Exclude<UserRole, "ADMIN">, string> = {
-  FREELANCER: "user_freelancer_1",
-  COMPANY: "user_company_1",
-  INDIVIDUAL_CLIENT: "user_client_1",
-};
-
 interface SessionPayload {
   uid: string;
   role: UserRole;
@@ -177,11 +194,11 @@ function issueSessionToken(user: UserAccount, tokenVersion?: number): string {
     uid: user.id,
     role: user.role,
     tv,
-    exp: Date.now() + 12 * 60 * 60 * 1000,
+    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto
-    .createHmac("sha256", SESSION_SECRET)
+    .createHmac("sha256", getSessionSecret())
     .update(encoded)
     .digest("base64url");
   return `${encoded}.${sig}`;
@@ -194,7 +211,7 @@ function parseSessionToken(token?: string | null): SessionPayload | null {
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
   const expectedSig = crypto
-    .createHmac("sha256", SESSION_SECRET)
+    .createHmac("sha256", getSessionSecret())
     .update(encoded)
     .digest("base64url");
   try {
@@ -214,6 +231,35 @@ function parseSessionToken(token?: string | null): SessionPayload | null {
   }
 }
 
+function isHttpsRequest(req: express.Request): boolean {
+  const xfProto = req.headers["x-forwarded-proto"];
+  const proto = Array.isArray(xfProto) ? xfProto[0] : xfProto || "";
+  return Boolean(req.secure || proto.split(",")[0]?.trim().toLowerCase() === "https");
+}
+
+function setSessionCookie(
+  req: express.Request,
+  res: express.Response,
+  token: string
+): void {
+  const attrs = isHttpsRequest(req)
+    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned"
+    : "Path=/; HttpOnly; SameSite=Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+      token
+    )}; ${attrs}; Max-Age=${SESSION_TTL_SECONDS}`
+  );
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const attrs = isHttpsRequest(req)
+    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned"
+    : "Path=/; HttpOnly; SameSite=Lax";
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE_NAME}=; ${attrs}; Max-Age=0`);
+}
+
 function extractBearerToken(req: express.Request): string | null {
   const auth = req.headers.authorization;
   if (!auth || typeof auth !== "string") return null;
@@ -221,11 +267,63 @@ function extractBearerToken(req: express.Request): string | null {
   return auth.slice(7).trim() || null;
 }
 
+function extractCookieToken(req: express.Request): string | null {
+  const raw = req.headers.cookie;
+  if (!raw || typeof raw !== "string") return null;
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === SESSION_COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      if (!value) return null;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function isSameOriginMutationRequest(req: express.Request): boolean {
+  if (req.headers["x-requested-with"] === "XMLHttpRequest") {
+    return true;
+  }
+  const forwardedHost = req.headers["x-forwarded-host"];
+  const expectedHost = (
+    Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host || ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return false;
+
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin.trim()) {
+    try {
+      return new URL(origin).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  const referer = req.headers.referer;
+  if (typeof referer === "string" && referer.trim()) {
+    try {
+      return new URL(referer).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function resolveAuthenticatedUser(
   req: express.Request,
   state: StoreState
 ): UserAccount | null {
-  const token = extractBearerToken(req);
+  const token = extractBearerToken(req) ?? extractCookieToken(req);
   const payload = parseSessionToken(token);
   if (!payload) return null;
   const user = state.users.find((u) => u.id === payload.uid);
@@ -1369,18 +1467,24 @@ function createSeedState(): StoreState {
 
   return {
     users,
-    currentUserId: "user_freelancer_1",
+    currentUserId: "",
     platformSettings: {
       automaticPayoutsEnabled: true,
       stripeMode: "LIVE",
       paypalMode: "LIVE",
-      payoneerMode: "SANDBOX",
+      payoneerMode: "LIVE",
       platformCommissionRate: 40,
     },
     freelancerProfile,
+    freelancerProfiles: {
+      [freelancerProfile.userId]: freelancerProfile,
+    },
     companies,
     jobs,
     bookmarks: ["job_2", "job_3"],
+    bookmarksByUser: {
+      user_freelancer_1: ["job_2", "job_3"],
+    },
     applications,
     agreements,
     payoutAccounts,
@@ -1389,6 +1493,80 @@ function createSeedState(): StoreState {
     notifications,
     hackathons,
   };
+}
+
+function createEmptyFreelancerProfile(userId: string): FreelancerProfile {
+  return {
+    userId,
+    headline: "",
+    bio: "",
+    location: "",
+    hourlyRate: 95,
+    currency: "USD",
+    availability: "AVAILABLE",
+    githubHandle: "",
+    websiteUrl: "",
+    identityVerified: false,
+    skills: [],
+    portfolio: [],
+  };
+}
+
+function ensureUserMaps(state: StoreState): void {
+  if (!state.freelancerProfiles) {
+    state.freelancerProfiles = {};
+  }
+  if (state.freelancerProfile?.userId && !state.freelancerProfiles[state.freelancerProfile.userId]) {
+    state.freelancerProfiles[state.freelancerProfile.userId] = state.freelancerProfile;
+  }
+  if (!state.bookmarksByUser) {
+    state.bookmarksByUser = {};
+  }
+  if (Array.isArray(state.bookmarks) && state.bookmarks.length > 0 && !state.bookmarksByUser.user_freelancer_1) {
+    state.bookmarksByUser.user_freelancer_1 = [...state.bookmarks];
+  }
+}
+
+function getFreelancerProfile(state: StoreState, userId: string): FreelancerProfile {
+  ensureUserMaps(state);
+  const profiles = state.freelancerProfiles!;
+  if (!profiles[userId]) {
+    profiles[userId] = createEmptyFreelancerProfile(userId);
+  }
+  return profiles[userId];
+}
+
+function getAllPortfolioItems(state: StoreState): PortfolioItem[] {
+  ensureUserMaps(state);
+  const seen = new Set<string>();
+  const combined: PortfolioItem[] = [];
+  const profiles = Object.values(state.freelancerProfiles ?? {});
+  for (const prof of profiles) {
+    for (const item of prof.portfolio ?? []) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+  }
+  for (const item of state.freelancerProfile?.portfolio ?? []) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      combined.push(item);
+    }
+  }
+  return combined.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | undefined {
+  ensureUserMaps(state);
+  for (const prof of Object.values(state.freelancerProfiles ?? {})) {
+    const found = prof.portfolio.find((p) => p.id === itemId);
+    if (found) return found;
+  }
+  return state.freelancerProfile?.portfolio.find((p) => p.id === itemId);
 }
 
 function loadStore(): StoreState {
@@ -1458,6 +1636,7 @@ function loadStore(): StoreState {
           };
         });
       }
+      ensureUserMaps(parsed);
       return parsed;
     }
   } catch {
@@ -1739,52 +1918,90 @@ async function executeAgreementPayout(
     : `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
-    if (
-      payoutDest.provider === "STRIPE" &&
-      isStripeConfigured() &&
-      payoutDest.stripeAccountId
-    ) {
-      const transfer = await dispatchStripeTransfer({
-        amountUsd: agr.freelancerNetPayout,
-        currency: agr.currency,
-        destinationAccountId: payoutDest.stripeAccountId,
-        transferGroup: agr.id,
-        metadata: {
-          agreementId: agr.id,
-          freelancerId: agr.freelancerId,
-        },
-      });
-      payoutRef = transfer.transferId;
-    } else if (payoutDest.provider === "PAYPAL" && isPayPalConfigured()) {
-      const freelancerUser = state.users.find((u) => u.id === agr.freelancerId);
-      const recipientEmail = payoutDest.paypalEmail || freelancerUser?.email;
-      if (!recipientEmail) {
-        agr.payoutStatus = "HELD_NO_DESTINATION";
+    if (payoutDest.provider === "STRIPE") {
+      if (isStripeConfigured() && payoutDest.stripeAccountId) {
+        const transfer = await dispatchStripeTransfer({
+          amountUsd: agr.freelancerNetPayout,
+          currency: agr.currency,
+          destinationAccountId: payoutDest.stripeAccountId,
+          transferGroup: agr.id,
+          metadata: {
+            agreementId: agr.id,
+            freelancerId: agr.freelancerId,
+          },
+        });
+        payoutRef = transfer.transferId;
+      } else if (state.platformSettings.stripeMode === "LIVE") {
+        agr.payoutStatus = payoutDest.stripeAccountId ? "FAILED" : "HELD_NO_DESTINATION";
+        agr.installments.forEach((i) => {
+          if (i.status === "PAID") i.status = "HELD";
+        });
+        addNotification(
+          state,
+          "Live Stripe payout held",
+          !isStripeConfigured()
+            ? `Payout for ${agr.jobTitle} is held: configure STRIPE_SECRET_KEY in Secrets to enable automatic transfers.`
+            : `Payout for ${agr.jobTitle} is held until freelancer completes Stripe Connect Express onboarding.`,
+          "PAYMENT"
+        );
         return false;
       }
-      const batch = await dispatchPayPalPayout({
-        recipientEmail,
-        amountUsd: agr.freelancerNetPayout,
-        currency: agr.currency,
-        note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-        referenceKey: agr.id,
-        settingMode: state.platformSettings.paypalMode,
-      });
-      payoutRef = batch.batchId;
-    } else if (
-      payoutDest.provider === "PAYONEER" &&
-      isPayoneerConfigured() &&
-      payoutDest.payoneerPayeeId
-    ) {
-      const po = await dispatchPayoneerPayout({
-        payeeId: payoutDest.payoneerPayeeId,
-        amountUsd: agr.freelancerNetPayout,
-        currency: agr.currency,
-        description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-        referenceId: agr.id,
-        settingMode: state.platformSettings.payoneerMode,
-      });
-      payoutRef = po.payoutId;
+    } else if (payoutDest.provider === "PAYPAL") {
+      if (isPayPalConfigured()) {
+        const freelancerUser = state.users.find((u) => u.id === agr.freelancerId);
+        const recipientEmail = payoutDest.paypalEmail || freelancerUser?.email;
+        if (!recipientEmail) {
+          agr.payoutStatus = "HELD_NO_DESTINATION";
+          return false;
+        }
+        const batch = await dispatchPayPalPayout({
+          recipientEmail,
+          amountUsd: agr.freelancerNetPayout,
+          currency: agr.currency,
+          note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
+          referenceKey: agr.id,
+          settingMode: state.platformSettings.paypalMode,
+        });
+        payoutRef = batch.batchId;
+      } else if (state.platformSettings.paypalMode === "LIVE") {
+        agr.payoutStatus = "FAILED";
+        agr.installments.forEach((i) => {
+          if (i.status === "PAID") i.status = "HELD";
+        });
+        addNotification(
+          state,
+          "Live PayPal payout held",
+          `Payout for ${agr.jobTitle} is held: configure PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Secrets to enable automatic payouts.`,
+          "PAYMENT"
+        );
+        return false;
+      }
+    } else if (payoutDest.provider === "PAYONEER") {
+      if (isPayoneerConfigured() && payoutDest.payoneerPayeeId) {
+        const po = await dispatchPayoneerPayout({
+          payeeId: payoutDest.payoneerPayeeId,
+          amountUsd: agr.freelancerNetPayout,
+          currency: agr.currency,
+          description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
+          referenceId: agr.id,
+          settingMode: state.platformSettings.payoneerMode,
+        });
+        payoutRef = po.payoutId;
+      } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
+        agr.payoutStatus = payoutDest.payoneerPayeeId ? "FAILED" : "HELD_NO_DESTINATION";
+        agr.installments.forEach((i) => {
+          if (i.status === "PAID") i.status = "HELD";
+        });
+        addNotification(
+          state,
+          "Live Payoneer payout held",
+          !isPayoneerConfigured()
+            ? `Payout for ${agr.jobTitle} is held: configure Payoneer credentials in Secrets to enable automatic payouts.`
+            : `Payout for ${agr.jobTitle} is held until freelancer completes Payoneer onboarding.`,
+          "PAYMENT"
+        );
+        return false;
+      }
     }
   } catch (err) {
     agr.payoutStatus = "FAILED";
@@ -1910,53 +2127,67 @@ async function executeHackathonWinnerPayouts(
     const awardAmount = winner.netWinnerPayout ?? 0;
 
     try {
-      if (
-        provider === "STRIPE" &&
-        isStripeConfigured() &&
-        participantRail?.stripeAccountId
-      ) {
-        const transfer = await dispatchStripeTransfer({
-          amountUsd: awardAmount,
-          currency: hack.currency,
-          destinationAccountId: participantRail.stripeAccountId,
-          transferGroup: hack.id,
-          metadata: {
-            hackathonId: hack.id,
-            entryId: winner.id,
-            placement: String(winner.placement ?? 1),
-          },
-        });
-        payoutRef = transfer.transferId;
-      } else if (provider === "PAYPAL" && isPayPalConfigured()) {
-        const winnerUser = winner.participantUserId
-          ? state.users.find((u) => u.id === winner.participantUserId)
-          : undefined;
-        const recipientEmail = participantRail?.paypalEmail || winnerUser?.email;
-        if (recipientEmail) {
-          const batch = await dispatchPayPalPayout({
-            recipientEmail,
+      if (provider === "STRIPE") {
+        if (isStripeConfigured() && participantRail?.stripeAccountId) {
+          const transfer = await dispatchStripeTransfer({
             amountUsd: awardAmount,
             currency: hack.currency,
-            note: `ZENTRIX Hackathon Prize (${hack.title})`,
-            referenceKey: `${hack.id}_${winner.id}`,
-            settingMode: state.platformSettings.paypalMode,
+            destinationAccountId: participantRail.stripeAccountId,
+            transferGroup: hack.id,
+            metadata: {
+              hackathonId: hack.id,
+              entryId: winner.id,
+              placement: String(winner.placement ?? 1),
+            },
           });
-          payoutRef = batch.batchId;
+          payoutRef = transfer.transferId;
+        } else if (state.platformSettings.stripeMode === "LIVE") {
+          winner.payoutStatus = "HELD_NO_DESTINATION";
+          allDispatched = false;
+          continue;
         }
-      } else if (
-        provider === "PAYONEER" &&
-        isPayoneerConfigured() &&
-        participantRail?.payoneerPayeeId
-      ) {
-        const po = await dispatchPayoneerPayout({
-          payeeId: participantRail.payoneerPayeeId,
-          amountUsd: awardAmount,
-          currency: hack.currency,
-          description: `ZENTRIX Hackathon Prize (${hack.title})`,
-          referenceId: `${hack.id}_${winner.id}`,
-          settingMode: state.platformSettings.payoneerMode,
-        });
-        payoutRef = po.payoutId;
+      } else if (provider === "PAYPAL") {
+        if (isPayPalConfigured()) {
+          const winnerUser = winner.participantUserId
+            ? state.users.find((u) => u.id === winner.participantUserId)
+            : undefined;
+          const recipientEmail = participantRail?.paypalEmail || winnerUser?.email;
+          if (recipientEmail) {
+            const batch = await dispatchPayPalPayout({
+              recipientEmail,
+              amountUsd: awardAmount,
+              currency: hack.currency,
+              note: `ZENTRIX Hackathon Prize (${hack.title})`,
+              referenceKey: `${hack.id}_${winner.id}`,
+              settingMode: state.platformSettings.paypalMode,
+            });
+            payoutRef = batch.batchId;
+          } else {
+            winner.payoutStatus = "HELD_NO_DESTINATION";
+            allDispatched = false;
+            continue;
+          }
+        } else if (state.platformSettings.paypalMode === "LIVE") {
+          winner.payoutStatus = "HELD_NO_DESTINATION";
+          allDispatched = false;
+          continue;
+        }
+      } else if (provider === "PAYONEER") {
+        if (isPayoneerConfigured() && participantRail?.payoneerPayeeId) {
+          const po = await dispatchPayoneerPayout({
+            payeeId: participantRail.payoneerPayeeId,
+            amountUsd: awardAmount,
+            currency: hack.currency,
+            description: `ZENTRIX Hackathon Prize (${hack.title})`,
+            referenceId: `${hack.id}_${winner.id}`,
+            settingMode: state.platformSettings.payoneerMode,
+          });
+          payoutRef = po.payoutId;
+        } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
+          winner.payoutStatus = "HELD_NO_DESTINATION";
+          allDispatched = false;
+          continue;
+        }
       }
     } catch {
       winner.payoutStatus = "HELD_NO_DESTINATION";
@@ -2035,13 +2266,14 @@ function sanitizeAgreementForViewer(
 
 function sanitizeHackathonForViewer(
   hack: HackathonEvent,
-  viewer: UserAccount
+  viewer: UserAccount | null
 ): HackathonEvent {
-  const userReg =
-    hack.registrations?.[viewer.id] ??
-    (viewer.id === "user_freelancer_1" ? hack.registeredByCurrentUser ?? null : null);
+  const userReg = viewer
+    ? hack.registrations?.[viewer.id] ??
+      (viewer.id === "user_freelancer_1" ? hack.registeredByCurrentUser ?? null : null)
+    : null;
   const { registrations: _omitRegistrations, ...publicHack } = hack;
-  if (viewer.role === "ADMIN") {
+  if (viewer?.role === "ADMIN") {
     return {
       ...publicHack,
       registeredByCurrentUser: userReg,
@@ -2075,12 +2307,14 @@ function sanitizeNotificationsForViewer(
 
 function sanitizeStateForViewer(
   state: StoreState,
-  viewer: UserAccount
+  viewer: UserAccount | null
 ): StoreState {
+  ensureUserMaps(state);
   const publicEscrowVolume = state.agreements.reduce(
     (sum, a) => sum + a.totalAmount,
     0
   );
+  const publicPortfolio = getAllPortfolioItems(state);
 
   const gatewayStatus = getPaymentGatewayStatus(
     state.platformSettings.paypalMode,
@@ -2088,9 +2322,46 @@ function sanitizeStateForViewer(
     state.platformSettings.stripeMode
   );
 
-  if (viewer.role === "ADMIN") {
+  if (!viewer) {
+    const publicJobs = state.jobs.filter((job) => job.status === "PUBLISHED");
     return {
-      ...state,
+      users: [],
+      currentUserId: "",
+      publicEscrowVolume,
+      gatewayStatus,
+      platformSettings: {
+        ...state.platformSettings,
+        platformCommissionRate: 0,
+      },
+      freelancerProfile: {
+        ...createEmptyFreelancerProfile(""),
+        portfolio: publicPortfolio,
+      },
+      publicPortfolio,
+      companies: state.companies,
+      jobs: publicJobs,
+      bookmarks: [],
+      applications: [],
+      agreements: [],
+      payoutAccounts: [],
+      disputes: [],
+      webhookEvents: [],
+      notifications: [],
+      hackathons: state.hackathons.map((hack) =>
+        sanitizeHackathonForViewer(hack, null)
+      ),
+    };
+  }
+
+  if (viewer.role === "ADMIN") {
+    const {
+      freelancerProfiles: _omitProfiles,
+      bookmarksByUser: _omitBookmarks,
+      ...rest
+    } = state;
+    return {
+      ...rest,
+      publicPortfolio,
       publicEscrowVolume,
       gatewayStatus,
       hackathons: state.hackathons.map((hack) =>
@@ -2115,10 +2386,27 @@ function sanitizeStateForViewer(
       job.clientUserId === viewer.id
   );
 
+  const viewerFreelancerProfile =
+    viewer.role === "FREELANCER"
+      ? getFreelancerProfile(state, viewer.id)
+      : {
+          ...createEmptyFreelancerProfile(viewer.id),
+          portfolio: publicPortfolio,
+        };
+
+  const {
+    freelancerProfiles: _omitProfiles,
+    bookmarksByUser: _omitBookmarks,
+    ...restState
+  } = state;
+
   return {
-    ...state,
+    ...restState,
     users: [viewer],
     currentUserId: viewer.id,
+    freelancerProfile: viewerFreelancerProfile,
+    publicPortfolio,
+    bookmarks: [...(state.bookmarksByUser?.[viewer.id] ?? [])],
     publicEscrowVolume,
     gatewayStatus,
     platformSettings: {
@@ -2417,6 +2705,14 @@ async function startServer() {
       req.method === "PATCH" ||
       req.method === "DELETE"
     ) {
+      if (
+        !extractBearerToken(req) &&
+        extractCookieToken(req) &&
+        !isSameOriginMutationRequest(req)
+      ) {
+        res.status(403).json({ message: "Cross-origin cookie mutation rejected." });
+        return;
+      }
       rateLimitMutations(req, res, next);
       return;
     }
@@ -2453,66 +2749,49 @@ async function startServer() {
     const state = loadStore();
     const authUser = resolveAuthenticatedUser(req, state);
 
-    let effectiveUser: UserAccount;
-    let sessionToken: string | undefined;
-    let adminAuthenticated = false;
-
-    if (authUser) {
-      effectiveUser = authUser;
-      adminAuthenticated = authUser.role === "ADMIN";
-    } else {
-      const showcaseFreelancer = state.users.find(
-        (u) => u.id === SHOWCASE_PERSONA_IDS.FREELANCER && u.status !== "SUSPENDED"
-      );
-      effectiveUser =
-        showcaseFreelancer ??
-        state.users.find((u) => u.role === "FREELANCER" && u.status !== "SUSPENDED") ??
-        state.users[0];
-      sessionToken = issueSessionToken(effectiveUser);
+    if (!authUser) {
+      const publicState = sanitizeStateForViewer(state, null);
+      res.json({
+        ...publicState,
+        authenticated: false,
+        currentUser: null,
+        currentUserId: "",
+        adminConfigured: isAdminConfigured(),
+        adminAuthenticated: false,
+      });
+      return;
     }
 
-    const safeState = sanitizeStateForViewer(state, effectiveUser);
+    const sessionToken = extractBearerToken(req) ?? issueSessionToken(authUser);
+    const safeState = sanitizeStateForViewer(state, authUser);
 
     res.json({
       ...safeState,
-      currentUser: effectiveUser,
-      currentUserId: effectiveUser.id,
+      authenticated: true,
+      currentUser: authUser,
+      currentUserId: authUser.id,
       sessionToken,
       adminConfigured: isAdminConfigured(),
-      adminAuthenticated,
+      adminAuthenticated: authUser.role === "ADMIN",
     });
   });
 
   // Auth
-  app.post("/api/auth/switch-role", rateLimitAuth, (req, res) => {
-    const { role } = req.body as { role?: UserRole };
-    if (role === "ADMIN") {
-      res.status(403).json({
-        message: "Admin Operations requires operator passcode verification.",
-      });
-      return;
-    }
-    if (
-      role !== "FREELANCER" &&
-      role !== "COMPANY" &&
-      role !== "INDIVIDUAL_CLIENT"
-    ) {
-      res.status(400).json({ message: "Invalid workspace role." });
-      return;
-    }
+  app.post("/api/auth/switch-role", rateLimitAuth, (_req, res) => {
+    res.status(403).json({
+      message:
+        "Demo workspace switching is disabled. Sign in with your account credentials or create a new account.",
+    });
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
     const state = loadStore();
-    const showcaseId = SHOWCASE_PERSONA_IDS[role];
-    const match = state.users.find((u) => u.id === showcaseId && u.role === role);
-    if (!match) {
-      res.status(404).json({ message: "Workspace account not found" });
-      return;
+    const authUser = resolveAuthenticatedUser(req, state);
+    if (authUser) {
+      bumpTokenVersion(authUser.id);
     }
-    if (match.status === "SUSPENDED") {
-      res.status(403).json({ message: "This account is suspended by Operations." });
-      return;
-    }
-    const token = issueSessionToken(match);
-    res.json({ user: match, token });
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   app.post("/api/auth/admin-claim", rateLimitAdminAuth, (req, res) => {
@@ -2542,6 +2821,7 @@ async function startServer() {
     saveAuthSecrets(secrets);
 
     const token = issueSessionToken(adminUser, nextTv);
+    setSessionCookie(req, res, token);
     addNotification(
       state,
       "Admin security credential initialized",
@@ -2575,6 +2855,7 @@ async function startServer() {
       return;
     }
     const token = issueSessionToken(adminUser);
+    setSessionCookie(req, res, token);
     res.json({ user: adminUser, token, adminConfigured: true });
   });
 
@@ -2583,6 +2864,7 @@ async function startServer() {
     const adminUser = requireRole(req, res, state, ["ADMIN"]);
     if (!adminUser) return;
     bumpTokenVersion(adminUser.id);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -2594,7 +2876,7 @@ async function startServer() {
     };
     if (role !== undefined) {
       res.status(403).json({
-        message: "Direct role login is disabled. Sign in with email and password or use Quick Workspace Access.",
+        message: "Sign in with your registered email address and password.",
       });
       return;
     }
@@ -2631,16 +2913,12 @@ async function startServer() {
     const secrets = loadAuthSecrets();
     const storedHash = secrets.userPasswordHashes[user.id];
     if (!storedHash || !verifySecret(password, storedHash)) {
-      res.status(401).json({
-        message:
-          storedHash
-            ? "Invalid email or password."
-            : "No password configured for this showcase persona yet. Use Quick Workspace Access on the right or register an account.",
-      });
+      res.status(401).json({ message: "Invalid email or password." });
       return;
     }
 
     const token = issueSessionToken(user);
+    setSessionCookie(req, res, token);
     res.json({ user, token });
   });
 
@@ -2734,6 +3012,7 @@ async function startServer() {
     );
     saveStore(state);
     const newToken = issueSessionToken(targetUser, nextTv);
+    setSessionCookie(req, res, newToken);
     res.json({ ok: true, token: newToken });
   });
 
@@ -2809,10 +3088,15 @@ async function startServer() {
     if (role === "COMPANY") {
       orgName = cleanText(organizationName, 100) || `${fName} Labs`;
       orgId = `org_${crypto.randomBytes(3).toString("hex")}`;
+      const slug =
+        orgName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || orgId;
       state.companies.unshift({
         id: orgId,
         name: orgName,
-        slug: orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        slug,
         industry: "Software & Technology",
         size: "10-50 employees",
         headquarters: "Remote",
@@ -2842,6 +3126,12 @@ async function startServer() {
       organizationName: orgName,
     };
     state.users.push(newUser);
+    ensureUserMaps(state);
+    if (role === "FREELANCER") {
+      state.freelancerProfiles![newUser.id] = createEmptyFreelancerProfile(newUser.id);
+    }
+    state.bookmarksByUser![newUser.id] = [];
+
     const secrets = loadAuthSecrets();
     secrets.userPasswordHashes[newUser.id] = hashSecret(password);
     secrets.tokenVersions[newUser.id] = 1;
@@ -2849,6 +3139,7 @@ async function startServer() {
 
     saveStore(state);
     const token = issueSessionToken(newUser, 1);
+    setSessionCookie(req, res, token);
     res.status(201).json({ user: newUser, token });
   });
 
@@ -3004,19 +3295,24 @@ async function startServer() {
 
   app.post("/api/bookmarks/toggle", (req, res) => {
     const state = loadStore();
-    if (!requireRole(req, res, state)) return;
+    const user = requireRole(req, res, state);
+    if (!user) return;
     const { jobId } = req.body as { jobId?: string };
     if (typeof jobId !== "string" || !state.jobs.some((j) => j.id === jobId)) {
       res.status(400).json({ message: "Valid jobId is required." });
       return;
     }
-    if (state.bookmarks.includes(jobId)) {
-      state.bookmarks = state.bookmarks.filter((id) => id !== jobId);
-    } else {
-      state.bookmarks.push(jobId);
+    ensureUserMaps(state);
+    const current = state.bookmarksByUser![user.id] ?? [];
+    const next = current.includes(jobId)
+      ? current.filter((id) => id !== jobId)
+      : [...current, jobId];
+    state.bookmarksByUser![user.id] = next;
+    if (user.id === "user_freelancer_1") {
+      state.bookmarks = next;
     }
     saveStore(state);
-    res.json({ bookmarks: state.bookmarks });
+    res.json({ bookmarks: next });
   });
 
   app.post("/api/jobs/:jobId/apply", (req, res) => {
@@ -3063,6 +3359,7 @@ async function startServer() {
       return;
     }
 
+    const freelancerProfile = getFreelancerProfile(state, freelancer.id);
     const appItem = {
       id: `app_${crypto.randomBytes(4).toString("hex")}`,
       jobId: job.id,
@@ -3074,7 +3371,7 @@ async function startServer() {
       freelancerId: freelancer.id,
       freelancerName: `${freelancer.firstName} ${freelancer.lastName}`,
       freelancerEmail: freelancer.email,
-      freelancerHeadline: state.freelancerProfile.headline,
+      freelancerHeadline: freelancerProfile.headline || "Independent Specialist",
       proposedRate: Math.round(rateNum),
       currency: job.currency,
       estimatedDays: Math.round(daysNum),
@@ -3234,98 +3531,125 @@ async function startServer() {
     const chosenProvider = provider || "STRIPE";
     const safeReturn = sanitizeReturnPath(
       returnPath,
-      user.role === "INDIVIDUAL_CLIENT" ? "/client" : "/company"
+      user.role === "INDIVIDUAL_CLIENT" ? "/individual-client" : "/company"
     );
     const sep = safeReturn.includes("?") ? "&" : "?";
     const baseUrl = resolveAppBaseUrl(req);
 
-    if (chosenProvider === "STRIPE" && isStripeConfigured()) {
-      try {
-        const session = await createStripeCheckoutSession({
-          amountUsd: installment.amount,
-          currency: agr.currency,
-          title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
-          description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
-          successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
-          metadata: {
-            kind: "AGREEMENT",
-            agreementId: agr.id,
-            stage,
-            payerUserId: user.id,
-          },
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: session.checkoutUrl,
-          referenceId: session.sessionId,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
-          message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
-        });
-        return;
+    if (chosenProvider === "STRIPE") {
+      if (isStripeConfigured()) {
+        try {
+          const session = await createStripeCheckoutSession({
+            amountUsd: installment.amount,
+            currency: agr.currency,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
+            metadata: {
+              kind: "AGREEMENT",
+              agreementId: agr.id,
+              stage,
+              payerUserId: user.id,
+            },
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: session.checkoutUrl,
+            referenceId: session.sessionId,
+            agreement: sanitizeAgreementForViewer(agr, user.role),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
+          });
+          return;
+        }
       }
-    }
-
-    if (chosenProvider === "PAYPAL" && isPayPalConfigured()) {
-      try {
-        const order = await createPayPalOrder({
-          amountUsd: installment.amount,
-          currency: agr.currency,
-          description: `ZENTRIX Escrow: ${agr.jobTitle}`,
-          customId: `agr:${agr.id}:${stage}`,
-          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
-          settingMode: state.platformSettings.paypalMode,
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: order.approveUrl,
-          referenceId: order.orderId,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
-          message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
-        });
-        return;
-      }
-    }
-
-    if (chosenProvider === "PAYONEER" && isPayoneerConfigured()) {
-      try {
-        const checkout = await createPayoneerCheckoutSession({
-          amountUsd: installment.amount,
-          currency: agr.currency,
-          title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
-          description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
-          referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
-          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
-          notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
-          metadata: {
-            kind: "AGREEMENT",
-            agreementId: agr.id,
-            stage,
-            payerUserId: user.id,
-          },
-          settingMode: state.platformSettings.payoneerMode,
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: checkout.checkoutUrl,
-          referenceId: checkout.sessionId,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
+      if (state.platformSettings.stripeMode === "LIVE") {
+        res.status(503).json({
           message:
-            err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+            "Stripe live checkout is active, but STRIPE_SECRET_KEY is not configured in server Secrets. Add STRIPE_SECRET_KEY (and STRIPE_WEBHOOK_SECRET) in AI Studio Secrets or switch Stripe to Sandbox in /admin.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYPAL") {
+      if (isPayPalConfigured()) {
+        try {
+          const order = await createPayPalOrder({
+            amountUsd: installment.amount,
+            currency: agr.currency,
+            description: `ZENTRIX Escrow: ${agr.jobTitle}`,
+            customId: `agr:${agr.id}:${stage}`,
+            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
+            settingMode: state.platformSettings.paypalMode,
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: order.approveUrl,
+            referenceId: order.orderId,
+            agreement: sanitizeAgreementForViewer(agr, user.role),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
+          });
+          return;
+        }
+      }
+      if (state.platformSettings.paypalMode === "LIVE") {
+        res.status(503).json({
+          message:
+            "PayPal live checkout is active, but PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are not configured in server Secrets. Add them in AI Studio Secrets or switch PayPal to Sandbox in /admin.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYONEER") {
+      if (isPayoneerConfigured()) {
+        try {
+          const checkout = await createPayoneerCheckoutSession({
+            amountUsd: installment.amount,
+            currency: agr.currency,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
+            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
+            notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
+            metadata: {
+              kind: "AGREEMENT",
+              agreementId: agr.id,
+              stage,
+              payerUserId: user.id,
+            },
+            settingMode: state.platformSettings.payoneerMode,
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: checkout.checkoutUrl,
+            referenceId: checkout.sessionId,
+            agreement: sanitizeAgreementForViewer(agr, user.role),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message:
+              err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+          });
+          return;
+        }
+      }
+      if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
+        res.status(503).json({
+          message:
+            "Payoneer live checkout is active, but PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID are not configured in server Secrets. Add them in AI Studio Secrets or switch Payoneer to Sandbox in /admin.",
         });
         return;
       }
@@ -4081,9 +4405,19 @@ async function startServer() {
   app.patch("/api/admin/skills/:skillId/verify", (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state, ["ADMIN"])) return;
-    const skill = state.freelancerProfile.skills.find(
+    ensureUserMaps(state);
+    let skill = state.freelancerProfile.skills.find(
       (s) => s.id === req.params.skillId
     );
+    if (!skill) {
+      for (const prof of Object.values(state.freelancerProfiles ?? {})) {
+        const match = prof.skills.find((s) => s.id === req.params.skillId);
+        if (match) {
+          skill = match;
+          break;
+        }
+      }
+    }
     if (!skill) {
       res.status(404).json({ message: "Skill not found" });
       return;
@@ -4121,14 +4455,16 @@ async function startServer() {
   // Freelancer profile, skills, portfolio & payout accounts
   app.put("/api/freelancer/profile", (req, res) => {
     const state = loadStore();
-    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const profile = getFreelancerProfile(state, freelancer.id);
     const { headline, bio, location, hourlyRate, availability, githubHandle, websiteUrl } =
       req.body as Record<string, string | number | undefined>;
     if (websiteUrl && String(websiteUrl).trim() && !isSafeHttpUrl(String(websiteUrl))) {
       res.status(400).json({ message: "Website URL must use a public http/https address." });
       return;
     }
-    let nextRate = state.freelancerProfile.hourlyRate;
+    let nextRate = profile.hourlyRate;
     if (hourlyRate !== undefined) {
       const parsed = Number(hourlyRate);
       if (!Number.isFinite(parsed) || parsed < 10 || parsed > 2000) {
@@ -4137,41 +4473,47 @@ async function startServer() {
       }
       nextRate = Math.round(parsed);
     }
-    state.freelancerProfile = {
-      ...state.freelancerProfile,
+    const updated: FreelancerProfile = {
+      ...profile,
       headline:
         typeof headline === "string"
-          ? cleanText(headline, 160) || state.freelancerProfile.headline
-          : state.freelancerProfile.headline,
+          ? cleanText(headline, 160)
+          : profile.headline,
       bio:
         typeof bio === "string"
           ? cleanText(bio, 4000)
-          : state.freelancerProfile.bio,
+          : profile.bio,
       location:
         typeof location === "string"
-          ? cleanText(location, 120) || state.freelancerProfile.location
-          : state.freelancerProfile.location,
+          ? cleanText(location, 120)
+          : profile.location,
       hourlyRate: nextRate,
       availability:
         availability === "AVAILABLE" || availability === "LIMITED" || availability === "BOOKED"
           ? availability
-          : state.freelancerProfile.availability,
+          : profile.availability,
       githubHandle:
         typeof githubHandle === "string"
           ? cleanText(githubHandle, 60)
-          : state.freelancerProfile.githubHandle,
+          : profile.githubHandle,
       websiteUrl:
         typeof websiteUrl === "string"
           ? websiteUrl.trim().slice(0, 2048)
-          : state.freelancerProfile.websiteUrl,
+          : profile.websiteUrl,
     };
+    state.freelancerProfiles![freelancer.id] = updated;
+    if (freelancer.id === state.freelancerProfile.userId) {
+      state.freelancerProfile = updated;
+    }
     saveStore(state);
-    res.json({ profile: state.freelancerProfile });
+    res.json({ profile: updated });
   });
 
   app.post("/api/freelancer/skills", (req, res) => {
     const state = loadStore();
-    if (!requireRole(req, res, state, ["FREELANCER"])) return;
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const profile = getFreelancerProfile(state, freelancer.id);
     const { name, proficiency, yearsExperience } = req.body as {
       name?: string;
       proficiency?: "INTERMEDIATE" | "ADVANCED" | "EXPERT";
@@ -4197,25 +4539,28 @@ async function startServer() {
       yearsExperience: Math.round(yearsNum),
       verified: false,
     };
-    state.freelancerProfile.skills.push(skill);
+    profile.skills.push(skill);
     saveStore(state);
-    res.status(201).json({ skill, skills: state.freelancerProfile.skills });
+    res.status(201).json({ skill, skills: profile.skills });
   });
 
   app.delete("/api/freelancer/skills/:skillId", (req, res) => {
     const state = loadStore();
-    if (!requireRole(req, res, state, ["FREELANCER"])) return;
-    state.freelancerProfile.skills = state.freelancerProfile.skills.filter(
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const profile = getFreelancerProfile(state, freelancer.id);
+    profile.skills = profile.skills.filter(
       (s) => s.id !== req.params.skillId
     );
     saveStore(state);
-    res.json({ skills: state.freelancerProfile.skills });
+    res.json({ skills: profile.skills });
   });
 
   app.post("/api/freelancer/portfolio", (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
+    const profile = getFreelancerProfile(state, freelancer.id);
     const { title, summary, role, discipline, stack, repositoryUrl, liveUrl, metrics } =
       req.body as {
         title?: string;
@@ -4261,24 +4606,26 @@ async function startServer() {
       metrics: cleanText(metrics, 240) || undefined,
       stars: 1,
       authorName: `${freelancer.firstName} ${freelancer.lastName}`,
-      authorHeadline: state.freelancerProfile.headline,
+      authorHeadline: profile.headline || "Independent Specialist",
       authorAvatar: freelancer.avatarUrl,
       featured: false,
       createdAt: new Date().toISOString(),
     };
-    state.freelancerProfile.portfolio.unshift(item);
+    profile.portfolio.unshift(item);
     saveStore(state);
-    res.status(201).json({ item, portfolio: state.freelancerProfile.portfolio });
+    res.status(201).json({ item, portfolio: profile.portfolio });
   });
 
   app.delete("/api/freelancer/portfolio/:itemId", (req, res) => {
     const state = loadStore();
-    if (!requireRole(req, res, state, ["FREELANCER"])) return;
-    state.freelancerProfile.portfolio = state.freelancerProfile.portfolio.filter(
+    const freelancer = requireRole(req, res, state, ["FREELANCER"]);
+    if (!freelancer) return;
+    const profile = getFreelancerProfile(state, freelancer.id);
+    profile.portfolio = profile.portfolio.filter(
       (p) => p.id !== req.params.itemId
     );
     saveStore(state);
-    res.json({ portfolio: state.freelancerProfile.portfolio });
+    res.json({ portfolio: profile.portfolio });
   });
 
   app.post("/api/payout-accounts", async (req, res) => {
@@ -4333,49 +4680,65 @@ async function startServer() {
       (provider === "PAYONEER" ? `zen_payo_${freelancer.id}` : undefined);
     let payoutsEnabled = true;
 
-    if (provider === "STRIPE" && isStripeConfigured()) {
-      try {
-        const baseUrl = resolveAppBaseUrl(req);
-        const onboarding = await createOrResumeStripeExpressOnboarding({
-          existingAccountId: existing?.stripeAccountId,
-          email: freelancer.email,
-          country: cleanCountry,
-          returnUrl: `${baseUrl}/settings/payouts?connect=success`,
-          refreshUrl: `${baseUrl}/settings/payouts?connect=refresh`,
-        });
-        stripeAccountId = onboarding.accountId;
-        payoutsEnabled = onboarding.payoutsEnabled;
-        onboardingUrl = onboarding.onboardingUrl;
-      } catch (err) {
-        res.status(400).json({
+    if (provider === "STRIPE") {
+      if (isStripeConfigured()) {
+        try {
+          const baseUrl = resolveAppBaseUrl(req);
+          const onboarding = await createOrResumeStripeExpressOnboarding({
+            existingAccountId: existing?.stripeAccountId,
+            email: freelancer.email,
+            country: cleanCountry,
+            returnUrl: `${baseUrl}/settings/payouts?connect=success`,
+            refreshUrl: `${baseUrl}/settings/payouts?connect=refresh`,
+          });
+          stripeAccountId = onboarding.accountId;
+          payoutsEnabled = onboarding.payoutsEnabled;
+          onboardingUrl = onboarding.onboardingUrl;
+        } catch (err) {
+          res.status(400).json({
+            message:
+              err instanceof Error
+                ? err.message
+                : "Could not initialize Stripe Connect onboarding.",
+          });
+          return;
+        }
+      } else if (state.platformSettings.stripeMode === "LIVE") {
+        res.status(503).json({
           message:
-            err instanceof Error
-              ? err.message
-              : "Could not initialize Stripe Connect onboarding.",
+            "Stripe Connect onboarding in live mode requires STRIPE_SECRET_KEY in AI Studio Secrets.",
         });
         return;
       }
     }
 
-    if (provider === "PAYONEER" && isPayoneerConfigured() && payoneerPayeeId) {
-      try {
-        const baseUrl = resolveAppBaseUrl(req);
-        const onboarding = await createOrResumePayoneerPayeeOnboarding({
-          payeeId: payoneerPayeeId,
-          email: cleanRecipientEmail,
-          country: cleanCountry,
-          returnUrl: `${baseUrl}/settings/payouts?connect=success`,
-          settingMode: state.platformSettings.payoneerMode,
-        });
-        payoneerPayeeId = onboarding.payeeId;
-        payoutsEnabled = onboarding.payoutsEnabled;
-        onboardingUrl = onboarding.onboardingUrl;
-      } catch (err) {
-        res.status(400).json({
+    if (provider === "PAYONEER" && payoneerPayeeId) {
+      if (isPayoneerConfigured()) {
+        try {
+          const baseUrl = resolveAppBaseUrl(req);
+          const onboarding = await createOrResumePayoneerPayeeOnboarding({
+            payeeId: payoneerPayeeId,
+            email: cleanRecipientEmail,
+            country: cleanCountry,
+            returnUrl: `${baseUrl}/settings/payouts?connect=success`,
+            settingMode: state.platformSettings.payoneerMode,
+          });
+          payoneerPayeeId = onboarding.payeeId;
+          payoutsEnabled = onboarding.payoutsEnabled;
+          onboardingUrl = onboarding.onboardingUrl;
+        } catch (err) {
+          res.status(400).json({
+            message:
+              err instanceof Error
+                ? err.message
+                : "Could not initialize Payoneer payee onboarding.",
+          });
+          return;
+        }
+      } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
+        res.status(503).json({
           message:
-            err instanceof Error
-              ? err.message
-              : "Could not initialize Payoneer payee onboarding.",
+            "Payoneer live payee onboarding requires PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID in AI Studio Secrets.",
         });
         return;
       }
@@ -4527,7 +4890,7 @@ async function startServer() {
       reviewerName: `${user.firstName} ${user.lastName}`,
       reviewerRole:
         user.role === "FREELANCER"
-          ? state.freelancerProfile.headline
+          ? getFreelancerProfile(state, user.id).headline || "Freelancer"
           : user.role.replaceAll("_", " "),
       rating: Math.round(parsedRating * 10) / 10,
       projectTitle: cleanText(projectTitle, 140) || "Verified Engagement",
@@ -4542,9 +4905,7 @@ async function startServer() {
   app.post("/api/portfolio/:itemId/star", (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state)) return;
-    const item = state.freelancerProfile.portfolio.find(
-      (p) => p.id === req.params.itemId
-    );
+    const item = findPortfolioItem(state, req.params.itemId);
     if (!item) {
       res.status(404).json({ message: "Repository not found" });
       return;
@@ -4742,91 +5103,118 @@ async function startServer() {
     const sep = safeReturn.includes("?") ? "&" : "?";
     const baseUrl = resolveAppBaseUrl(req);
 
-    if (chosenProvider === "STRIPE" && isStripeConfigured()) {
-      try {
-        const session = await createStripeCheckoutSession({
-          amountUsd: hack.prizePool,
-          currency: hack.currency,
-          title: `Hackathon Escrow: ${hack.title}`,
-          description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
-          successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
-          metadata: {
-            kind: "HACKATHON",
-            hackathonId: hack.id,
-            payerUserId: user.id,
-          },
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: session.checkoutUrl,
-          referenceId: session.sessionId,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
-          message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
-        });
-        return;
+    if (chosenProvider === "STRIPE") {
+      if (isStripeConfigured()) {
+        try {
+          const session = await createStripeCheckoutSession({
+            amountUsd: hack.prizePool,
+            currency: hack.currency,
+            title: `Hackathon Escrow: ${hack.title}`,
+            description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
+            successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
+            metadata: {
+              kind: "HACKATHON",
+              hackathonId: hack.id,
+              payerUserId: user.id,
+            },
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: session.checkoutUrl,
+            referenceId: session.sessionId,
+            hackathon: sanitizeHackathonForViewer(hack, user),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
+          });
+          return;
+        }
       }
-    }
-
-    if (chosenProvider === "PAYPAL" && isPayPalConfigured()) {
-      try {
-        const order = await createPayPalOrder({
-          amountUsd: hack.prizePool,
-          currency: hack.currency,
-          description: `ZENTRIX Hackathon Escrow: ${hack.title}`,
-          customId: `hack:${hack.id}`,
-          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
-          settingMode: state.platformSettings.paypalMode,
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: order.approveUrl,
-          referenceId: order.orderId,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
-          message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
-        });
-        return;
-      }
-    }
-
-    if (chosenProvider === "PAYONEER" && isPayoneerConfigured()) {
-      try {
-        const checkout = await createPayoneerCheckoutSession({
-          amountUsd: hack.prizePool,
-          currency: hack.currency,
-          title: `Hackathon Escrow: ${hack.title}`,
-          description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
-          referenceId: `hack_${hack.id}_${crypto.randomBytes(3).toString("hex")}`,
-          returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
-          cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
-          notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
-          metadata: {
-            kind: "HACKATHON",
-            hackathonId: hack.id,
-            payerUserId: user.id,
-          },
-          settingMode: state.platformSettings.payoneerMode,
-        });
-        res.json({
-          mode: "LIVE_CHECKOUT",
-          checkoutUrl: checkout.checkoutUrl,
-          referenceId: checkout.sessionId,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      } catch (err) {
-        res.status(502).json({
+      if (state.platformSettings.stripeMode === "LIVE") {
+        res.status(503).json({
           message:
-            err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+            "Stripe live checkout is active, but STRIPE_SECRET_KEY is not configured in server Secrets. Add STRIPE_SECRET_KEY in AI Studio Secrets or switch Stripe to Sandbox in /admin.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYPAL") {
+      if (isPayPalConfigured()) {
+        try {
+          const order = await createPayPalOrder({
+            amountUsd: hack.prizePool,
+            currency: hack.currency,
+            description: `ZENTRIX Hackathon Escrow: ${hack.title}`,
+            customId: `hack:${hack.id}`,
+            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
+            settingMode: state.platformSettings.paypalMode,
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: order.approveUrl,
+            referenceId: order.orderId,
+            hackathon: sanitizeHackathonForViewer(hack, user),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message: err instanceof Error ? err.message : "Could not initialize PayPal checkout.",
+          });
+          return;
+        }
+      }
+      if (state.platformSettings.paypalMode === "LIVE") {
+        res.status(503).json({
+          message:
+            "PayPal live checkout is active, but PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are not configured in server Secrets. Add them in AI Studio Secrets or switch PayPal to Sandbox in /admin.",
+        });
+        return;
+      }
+    }
+
+    if (chosenProvider === "PAYONEER") {
+      if (isPayoneerConfigured()) {
+        try {
+          const checkout = await createPayoneerCheckoutSession({
+            amountUsd: hack.prizePool,
+            currency: hack.currency,
+            title: `Hackathon Escrow: ${hack.title}`,
+            description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
+            referenceId: `hack_${hack.id}_${crypto.randomBytes(3).toString("hex")}`,
+            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
+            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
+            notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
+            metadata: {
+              kind: "HACKATHON",
+              hackathonId: hack.id,
+              payerUserId: user.id,
+            },
+            settingMode: state.platformSettings.payoneerMode,
+          });
+          res.json({
+            mode: "LIVE_CHECKOUT",
+            checkoutUrl: checkout.checkoutUrl,
+            referenceId: checkout.sessionId,
+            hackathon: sanitizeHackathonForViewer(hack, user),
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            message:
+              err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
+          });
+          return;
+        }
+      }
+      if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
+        res.status(503).json({
+          message:
+            "Payoneer live checkout is active, but PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID are not configured in server Secrets. Add them in AI Studio Secrets or switch Payoneer to Sandbox in /admin.",
         });
         return;
       }

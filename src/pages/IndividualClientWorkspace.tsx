@@ -11,6 +11,7 @@ export default function IndividualClientWorkspace() {
   const {
     data,
     createJob,
+    updateJobStatus,
     updateApplicationStatus,
     confirmAgreement,
     payInstallment,
@@ -31,6 +32,10 @@ export default function IndividualClientWorkspace() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const myUserId = data?.currentUser?.id;
+  const clientJobs = (data?.jobs ?? []).filter(
+    (j) => j.ownerType === "INDIVIDUAL_CLIENT" && Boolean(myUserId && j.clientUserId === myUserId)
+  );
   const clientApps = (data?.applications ?? []).filter(
     (a) => a.ownerType === "INDIVIDUAL_CLIENT"
   );
@@ -120,7 +125,7 @@ export default function IndividualClientWorkspace() {
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <span className="text-xs font-medium text-[#59617F]">
-          {clientAgreements.length} agreements · {clientApps.length} proposals
+          {clientAgreements.length} agreements · {clientApps.length} proposals · {clientJobs.length} briefs
         </span>
 
         <div className="flex gap-1 rounded-lg border border-[#DCE5F5] bg-white p-1">
@@ -166,7 +171,24 @@ export default function IndividualClientWorkspace() {
 
       {tab === "projects" && (
         <div className="space-y-6">
-          {clientAgreements.map((agr) => {
+          {clientAgreements.length === 0 ? (
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-10 text-center">
+              <p className="text-sm font-semibold text-[#1C2459]">
+                No client agreements yet
+              </p>
+              <p className="mt-1 text-xs text-[#59617F]">
+                Post a project brief and accept a freelancer proposal to initialize a 40%/60% milestone agreement.
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab("post")}
+                className="mt-4 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-[#D8F04A]"
+              >
+                Post a Brief
+              </button>
+            </div>
+          ) : (
+            clientAgreements.map((agr) => {
             const upfront = agr.installments.find((i) => i.stage === "UPFRONT_40");
             const completion = agr.installments.find((i) => i.stage === "COMPLETION_60");
             return (
@@ -326,51 +348,106 @@ export default function IndividualClientWorkspace() {
                 )}
               </section>
             );
-          })}
+          })
+          )}
         </div>
       )}
 
       {tab === "proposals" && (
-        <div className="space-y-4">
-          {clientApps.map((app) => (
-            <div
-              key={app.id}
-              className="rounded-xl border border-[#DCE5F5] bg-white p-6"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#6757C8]">{app.jobTitle}</p>
-                  <h2 className="mt-1 font-display text-lg font-bold text-[#1C2459]">
-                    {app.freelancerName}
-                  </h2>
-                </div>
-                <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
-                  ${app.proposedRate.toLocaleString()} · {app.status}
-                </p>
+        <div className="space-y-6">
+          {clientJobs.length > 0 && (
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
+              <h2 className="font-display text-lg font-bold text-[#1C2459]">
+                Your Published Briefs ({clientJobs.length})
+              </h2>
+              <div className="mt-4 divide-y divide-[#DCE5F5]">
+                {clientJobs.map((job) => (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-4 py-3.5"
+                  >
+                    <div>
+                      <p className="font-semibold text-[#1C2459]">{job.title}</p>
+                      <p className="text-xs text-[#59617F] tabular-nums">
+                        ${job.minimumBudget.toLocaleString()} · {job.applicationsCount} proposals
+                      </p>
+                    </div>
+                    <select
+                      aria-label={`Status for ${job.title}`}
+                      value={job.status}
+                      onChange={(e) => {
+                        setError("");
+                        void updateJobStatus(
+                          job.id,
+                          e.target.value as "PUBLISHED" | "PAUSED" | "CLOSED"
+                        ).catch((err) =>
+                          setError(
+                            err instanceof Error ? err.message : "Could not update brief status"
+                          )
+                        );
+                      }}
+                      className="h-9 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs font-semibold"
+                    >
+                      <option value="PUBLISHED">Published</option>
+                      <option value="PAUSED">Paused</option>
+                      <option value="CLOSED">Closed</option>
+                    </select>
+                  </div>
+                ))}
               </div>
-              <p className="mt-2 text-sm text-[#59617F]">{app.coverNote}</p>
-              {app.status !== "ACCEPTED" && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setError("");
-                    try {
-                      await updateApplicationStatus(app.id, "ACCEPTED");
-                      setNotice("Proposal accepted.");
-                      setTab("projects");
-                    } catch (err) {
-                      setError(
-                        err instanceof Error ? err.message : "Could not accept proposal"
-                      );
-                    }
-                  }}
-                  className="mt-4 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
-                >
-                  Accept Proposal
-                </button>
-              )}
             </div>
-          ))}
+          )}
+
+          {clientApps.length === 0 ? (
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-10 text-center">
+              <p className="text-sm font-semibold text-[#1C2459]">
+                No incoming freelancer proposals yet
+              </p>
+              <p className="mt-1 text-xs text-[#59617F]">
+                Once you post a brief, submitted proposals will appear here for review and contract initialization.
+              </p>
+            </div>
+          ) : (
+            clientApps.map((app) => (
+              <div
+                key={app.id}
+                className="rounded-xl border border-[#DCE5F5] bg-white p-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6757C8]">{app.jobTitle}</p>
+                    <h2 className="mt-1 font-display text-lg font-bold text-[#1C2459]">
+                      {app.freelancerName}
+                    </h2>
+                  </div>
+                  <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
+                    ${app.proposedRate.toLocaleString()} · {app.status}
+                  </p>
+                </div>
+                <p className="mt-2 text-sm text-[#59617F]">{app.coverNote}</p>
+                {app.status !== "ACCEPTED" && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError("");
+                      try {
+                        await updateApplicationStatus(app.id, "ACCEPTED");
+                        setNotice("Proposal accepted.");
+                        setTab("projects");
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : "Could not accept proposal"
+                        );
+                      }
+                    }}
+                    className="mt-4 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Accept Proposal
+                  </button>
+                )}
+              </div>
+            ))
+          )}
         </div>
       )}
 

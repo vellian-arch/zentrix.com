@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bookmark, CheckCircle2, Search } from "lucide-react";
 import PublicShell from "../components/PublicShell";
 import SafeImage from "../components/SafeImage";
@@ -15,6 +15,7 @@ function formatLabel(value: string) {
 
 export default function JobsPage() {
   const { data, loading, toggleBookmark } = useMarketplace();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
@@ -228,7 +229,13 @@ export default function JobsPage() {
                       <button
                         type="button"
                         aria-label={saved ? "Remove bookmark" : "Save opportunity"}
-                        onClick={() => void toggleBookmark(job.id)}
+                        onClick={() => {
+                          if (!data?.authenticated) {
+                            navigate("/login?next=/jobs");
+                            return;
+                          }
+                          void toggleBookmark(job.id);
+                        }}
                         className={`rounded-lg border p-2 transition-colors ${
                           saved
                             ? "border-[#FF7138] bg-[#FF7138]/15 text-[#B83D0D]"

@@ -58,13 +58,13 @@ export default function HackathonEscrowPanel({
   const [crit3Label, setCrit3Label] = useState("Developer Experience & Demo");
   const [crit3Weight, setCrit3Weight] = useState("25");
 
-  const currentOrgId = data?.currentUser?.organizationId || "org_nordkapp";
+  const currentOrgId = data?.currentUser?.organizationId;
   const allHackathons = data?.hackathons ?? [];
   const hackathons =
     mode === "ADMIN"
       ? allHackathons
       : allHackathons.filter(
-          (h) => !h.sponsorOrganizationId || h.sponsorOrganizationId === currentOrgId
+          (h) => Boolean(currentOrgId && h.sponsorOrganizationId === currentOrgId)
         );
 
   function notify(msg: string) {
@@ -683,27 +683,41 @@ export default function HackathonEscrowPanel({
                 </p>
 
                 <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {(["STRIPE", "PAYPAL", "PAYONEER"] as const).map((prov) => (
-                    <button
-                      key={prov}
-                      type="button"
-                      onClick={() => setFundingProvider(prov)}
-                      className={`rounded-xl border p-3.5 text-left text-xs font-semibold transition-colors ${
-                        fundingProvider === prov
-                          ? "border-[#1C2459] bg-[#EAF6FF] text-[#1C2459]"
-                          : "border-[#DCE5F5] text-[#59617F]"
-                      }`}
-                    >
-                      <p className="font-bold text-[#1C2459]">{prov}</p>
-                      <p className="mt-0.5 font-normal text-[#59617F]">
-                        {prov === "STRIPE"
-                          ? "Card / ACH"
-                          : prov === "PAYONEER"
-                            ? "Payoneer Global"
-                            : "PayPal Business"}
-                      </p>
-                    </button>
-                  ))}
+                  {(["STRIPE", "PAYPAL", "PAYONEER"] as const).map((prov) => {
+                    const configured =
+                      prov === "STRIPE"
+                        ? Boolean(data?.gatewayStatus?.stripeConfigured)
+                        : prov === "PAYONEER"
+                          ? Boolean(data?.gatewayStatus?.payoneerConfigured)
+                          : Boolean(data?.gatewayStatus?.paypalConfigured);
+                    const isLiveMode =
+                      prov === "STRIPE"
+                        ? (data?.platformSettings?.stripeMode ?? "LIVE") === "LIVE"
+                        : prov === "PAYONEER"
+                          ? (data?.platformSettings?.payoneerMode ?? "LIVE") === "LIVE"
+                          : (data?.platformSettings?.paypalMode ?? "LIVE") === "LIVE";
+                    return (
+                      <button
+                        key={prov}
+                        type="button"
+                        onClick={() => setFundingProvider(prov)}
+                        className={`rounded-xl border p-3.5 text-left text-xs font-semibold transition-colors ${
+                          fundingProvider === prov
+                            ? "border-[#1C2459] bg-[#EAF6FF] text-[#1C2459]"
+                            : "border-[#DCE5F5] text-[#59617F]"
+                        }`}
+                      >
+                        <p className="font-bold text-[#1C2459]">{prov}</p>
+                        <p className="mt-0.5 font-normal text-[#59617F]">
+                          {configured
+                            ? "Live Checkout Ready"
+                            : isLiveMode
+                              ? "Awaiting Secrets"
+                              : "Sandbox Mode"}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="mt-6 flex justify-end gap-3">

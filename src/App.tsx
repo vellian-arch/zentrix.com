@@ -18,6 +18,7 @@ import FreelancerWorkspace from "./pages/FreelancerWorkspace";
 import CompanyWorkspace from "./pages/CompanyWorkspace";
 import IndividualClientWorkspace from "./pages/IndividualClientWorkspace";
 import AdminWorkspace from "./pages/AdminWorkspace";
+import ProtectedRoute from "./components/ProtectedRoute";
 
 export default function App() {
   return (
@@ -40,17 +41,80 @@ export default function App() {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
 
           {/* Freelancer Workspace Routes */}
-          <Route path="/dashboard" element={<FreelancerWorkspace />} />
-          <Route path="/dashboard/profile" element={<FreelancerWorkspace />} />
-          <Route path="/dashboard/portfolio" element={<FreelancerWorkspace />} />
-          <Route path="/dashboard/jobs" element={<FreelancerWorkspace />} />
-          <Route path="/dashboard/applications" element={<FreelancerWorkspace />} />
-          <Route path="/dashboard/projects" element={<FreelancerWorkspace />} />
-          <Route path="/settings/payouts" element={<FreelancerWorkspace />} />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/profile"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/portfolio"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/jobs"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/applications"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/projects"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings/payouts"
+            element={
+              <ProtectedRoute allowedRoles={["FREELANCER"]}>
+                <FreelancerWorkspace />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Company, Client & Admin Workspaces */}
-          <Route path="/company" element={<CompanyWorkspace />} />
-          <Route path="/individual-client" element={<IndividualClientWorkspace />} />
+          <Route
+            path="/company"
+            element={
+              <ProtectedRoute allowedRoles={["COMPANY"]}>
+                <CompanyWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/individual-client"
+            element={
+              <ProtectedRoute allowedRoles={["INDIVIDUAL_CLIENT"]}>
+                <IndividualClientWorkspace />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/admin" element={<AdminWorkspace />} />
 
           <Route path="*" element={<Navigate to="/" replace />} />

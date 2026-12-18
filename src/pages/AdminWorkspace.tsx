@@ -1143,7 +1143,7 @@ export default function AdminWorkspace() {
               <select
                 aria-label="Payoneer Gateway Mode"
                 disabled={busy}
-                value={settings.payoneerMode ?? "SANDBOX"}
+                value={settings.payoneerMode ?? "LIVE"}
                 onChange={(e) => {
                   const mode = e.target.value as "SANDBOX" | "LIVE";
                   void runAdminAction(
@@ -1208,8 +1208,13 @@ export default function AdminWorkspace() {
                   }`}
                 >
                   {data?.gatewayStatus?.stripeConfigured
-                    ? `CONFIGURED (${(data.gatewayStatus.stripeEnvironment ?? "live").toUpperCase()})`
-                    : "SANDBOX FALLBACK (STRIPE_SECRET_KEY unset)"}
+                    ? data.gatewayStatus.stripeEnvironment === "test" &&
+                      settings.stripeMode === "LIVE"
+                      ? "CONFIGURED (TEST KEY · SWAP TO sk_live_)"
+                      : `CONFIGURED (${(data.gatewayStatus.stripeEnvironment ?? "live").toUpperCase()})`
+                    : settings.stripeMode === "LIVE"
+                      ? "AWAITING STRIPE_SECRET_KEY (LIVE)"
+                      : "SANDBOX MODE"}
                 </p>
                 <p className="mt-1 font-mono text-[11px] text-[#59617F]">
                   Webhook:{" "}
@@ -1230,7 +1235,9 @@ export default function AdminWorkspace() {
                 >
                   {data?.gatewayStatus?.paypalConfigured
                     ? `CONFIGURED (${data.gatewayStatus.paypalEnvironment.toUpperCase()})`
-                    : "SANDBOX FALLBACK (PAYPAL_CLIENT_ID / SECRET unset)"}
+                    : settings.paypalMode === "LIVE"
+                      ? "AWAITING PAYPAL SECRETS (LIVE)"
+                      : "SANDBOX MODE"}
                 </p>
                 <p className="mt-1 font-mono text-[11px] text-[#59617F]">
                   Webhook:{" "}
@@ -1251,7 +1258,9 @@ export default function AdminWorkspace() {
                 >
                   {data?.gatewayStatus?.payoneerConfigured
                     ? `CONFIGURED (${data.gatewayStatus.payoneerEnvironment.toUpperCase()})`
-                    : "SANDBOX FALLBACK (PAYONEER_CLIENT_ID / SECRET / PROGRAM_ID unset)"}
+                    : (settings.payoneerMode ?? "LIVE") === "LIVE"
+                      ? "AWAITING PAYONEER SECRETS (LIVE)"
+                      : "SANDBOX MODE"}
                 </p>
                 <p className="mt-1 font-mono text-[11px] text-[#59617F]">
                   Webhook:{" "}

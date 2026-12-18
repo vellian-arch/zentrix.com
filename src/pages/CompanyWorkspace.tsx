@@ -42,7 +42,10 @@ export default function CompanyWorkspace() {
   const [skillsText, setSkillsText] = useState("TypeScript, NestJS, PostgreSQL");
   const [deadlineDays, setDeadlineDays] = useState("21");
 
-  const companyJobs = (data?.jobs ?? []).filter((j) => j.ownerType === "COMPANY");
+  const myOrgId = data?.currentUser?.organizationId;
+  const companyJobs = (data?.jobs ?? []).filter(
+    (j) => j.ownerType === "COMPANY" && Boolean(myOrgId && j.organizationId === myOrgId)
+  );
   const companyApps = (data?.applications ?? []).filter((a) => a.ownerType === "COMPANY");
   const companyAgreements = (data?.agreements ?? []).filter((a) => a.ownerType === "COMPANY");
 
@@ -131,7 +134,7 @@ export default function CompanyWorkspace() {
             Organization Console
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold text-[#1C2459]">
-            {data?.currentUser?.organizationName || "Nordkapp Systems"} Hiring & Checkout
+            {data?.currentUser?.organizationName || "Organization"} Hiring & Checkout
           </h1>
           <p className="mt-1.5 text-sm text-[#59617F]">
             Manage open briefs, shortlist candidates, approve deliverables, and execute 40%/60% milestone checkouts.

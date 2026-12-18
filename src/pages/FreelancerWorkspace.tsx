@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, ExternalLink, Plus, Trash2 } from "lucide-react";
 import WorkspaceShell from "../components/WorkspaceShell";
@@ -79,8 +79,27 @@ export default function FreelancerWorkspace() {
 
   const [stripeCountry, setStripeCountry] = useState("DE");
   const [stripeCurrency, setStripeCurrency] = useState("USD");
-  const [paypalEmail, setPaypalEmail] = useState(currentUser?.email ?? "elena.vance@zentrix.dev");
-  const [payoneerEmail, setPayoneerEmail] = useState(currentUser?.email ?? "elena.vance@zentrix.dev");
+  const [paypalEmail, setPaypalEmail] = useState(currentUser?.email ?? "");
+  const [payoneerEmail, setPayoneerEmail] = useState(currentUser?.email ?? "");
+
+  useEffect(() => {
+    if (profile) {
+      setHeadline(profile.headline ?? "");
+      setBio(profile.bio ?? "");
+      setLoc(profile.location ?? "");
+      setHourlyRate(String(profile.hourlyRate ?? 95));
+      setAvailability(profile.availability ?? "AVAILABLE");
+      setGithubHandle(profile.githubHandle ?? "");
+      setWebsiteUrl(profile.websiteUrl ?? "");
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    if (currentUser?.email) {
+      setPaypalEmail((prev) => prev || currentUser.email);
+      setPayoneerEmail((prev) => prev || currentUser.email);
+    }
+  }, [currentUser?.email]);
 
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -293,27 +312,44 @@ export default function FreelancerWorkspace() {
               </Link>
             </div>
             <div className="divide-y divide-[#DCE5F5]">
-              {myAgreements.map((agr) => (
-                <div
-                  key={agr.id}
-                  className="flex flex-wrap items-center justify-between gap-4 py-4"
-                >
-                  <div>
-                    <p className="font-semibold text-[#1C2459]">{agr.jobTitle}</p>
-                    <p className="mt-0.5 text-xs text-[#59617F]">
-                      {agr.ownerName} · Delivery: {agr.deliveryStatus.replaceAll("_", " ")}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-mono text-sm font-semibold tabular-nums text-[#1C2459]">
-                      ${agr.freelancerGrossAmount.toLocaleString()} payout
-                    </p>
-                    <p className="text-xs text-[#59617F]">
-                      {agr.installments[0]?.paidAt ? "40% Upfront Paid" : "Awaiting 40% Upfront"}
-                    </p>
-                  </div>
+              {myAgreements.length === 0 ? (
+                <div className="py-8 text-center">
+                  <p className="text-sm font-semibold text-[#1C2459]">
+                    No active contracts yet
+                  </p>
+                  <p className="mt-1 text-xs text-[#59617F]">
+                    Browse open engineering roles and submit a milestone proposal to start a contract.
+                  </p>
+                  <Link
+                    to="/jobs"
+                    className="mt-4 inline-flex rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-[#D8F04A]"
+                  >
+                    Browse Open Opportunities
+                  </Link>
                 </div>
-              ))}
+              ) : (
+                myAgreements.map((agr) => (
+                  <div
+                    key={agr.id}
+                    className="flex flex-wrap items-center justify-between gap-4 py-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-[#1C2459]">{agr.jobTitle}</p>
+                      <p className="mt-0.5 text-xs text-[#59617F]">
+                        {agr.ownerName} · Delivery: {agr.deliveryStatus.replaceAll("_", " ")}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-mono text-sm font-semibold tabular-nums text-[#1C2459]">
+                        ${agr.freelancerGrossAmount.toLocaleString()} payout
+                      </p>
+                      <p className="text-xs text-[#59617F]">
+                        {agr.installments[0]?.paidAt ? "40% Upfront Paid" : "Awaiting 40% Upfront"}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -327,11 +363,18 @@ export default function FreelancerWorkspace() {
             className="space-y-4 rounded-xl border border-[#DCE5F5] bg-white p-6"
           >
             <div className="flex items-center gap-4 border-b border-[#DCE5F5] pb-4">
-              <SafeImage
-                src="/src/assets/images/avatar_freelancer_lead_1797447804098.jpg"
-                alt="Freelancer portrait"
-                className="h-14 w-14 rounded-full object-cover border border-[#DCE5F5]"
-              />
+              {currentUser?.avatarUrl ? (
+                <SafeImage
+                  src={currentUser.avatarUrl}
+                  alt={`${currentUser.firstName} ${currentUser.lastName}`}
+                  className="h-14 w-14 rounded-full object-cover border border-[#DCE5F5]"
+                />
+              ) : (
+                <div className="flex h-14 w-14 items-center justify-center rounded-full border border-[#DCE5F5] bg-[#1C2459] font-display text-base font-bold text-[#D8F04A]">
+                  {currentUser?.firstName?.charAt(0)}
+                  {currentUser?.lastName?.charAt(0)}
+                </div>
+              )}
               <div>
                 <h1 className="font-display text-xl font-bold text-[#1C2459]">
                   {currentUser?.firstName} {currentUser?.lastName}

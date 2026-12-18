@@ -12,7 +12,8 @@ import type {
 } from "../shared/types";
 
 interface BootstrapResponse extends StoreState {
-  currentUser: UserAccount;
+  authenticated: boolean;
+  currentUser: UserAccount | null;
   sessionToken?: string;
   adminConfigured: boolean;
   adminAuthenticated: boolean;
@@ -29,8 +30,8 @@ interface MarketplaceContextValue {
   loading: boolean;
   error: string;
   refresh: () => Promise<void>;
-  switchRole: (role: UserRole) => Promise<UserAccount | null>;
-  login: (email: string, role?: UserRole, password?: string) => Promise<UserAccount | null>;
+  login: (email: string, password: string) => Promise<UserAccount | null>;
+  logout: () => Promise<void>;
   adminClaim: (passcode: string) => Promise<UserAccount | null>;
   adminLogin: (passcode: string) => Promise<UserAccount | null>;
   adminLogout: () => Promise<void>;
@@ -40,7 +41,7 @@ interface MarketplaceContextValue {
     email: string;
     role: UserRole;
     organizationName?: string;
-    password?: string;
+    password: string;
   }) => Promise<UserAccount | null>;
   markNotificationsRead: () => Promise<void>;
   toggleBookmark: (jobId: string) => Promise<void>;
@@ -181,6 +182,7 @@ async function apiJson<T>(
     try {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
         ...((init?.headers as Record<string, string> | undefined) ?? {}),
       };
       if (token) {
@@ -188,6 +190,7 @@ async function apiJson<T>(
       }
       const res = await fetch(url, {
         ...init,
+        credentials: "same-origin",
         headers,
       });
 
@@ -245,8 +248,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         undefined,
         tokenRef.current
       );
-      if (payload.sessionToken && !tokenRef.current) {
+      if (payload.authenticated && payload.sessionToken) {
         tokenRef.current = payload.sessionToken;
+      } else if (!payload.authenticated) {
+        tokenRef.current = null;
       }
       setData(payload);
       setError("");
@@ -322,31 +327,25 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
   }, [data, authedJson, refresh]);
 
-  const switchRole = async (role: UserRole) => {
-    const res = await authedJson<{ user: UserAccount; token: string }>(
-      "/api/auth/switch-role",
-      {
-        method: "POST",
-        body: JSON.stringify({ role }),
-      }
-    );
-    if (res.token) {
-      tokenRef.current = res.token;
-    }
+  const login = async (email: string, password: string) => {
+    const res = await apiJson<{ user: UserAccount; token: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    tokenRef.current = res.token ?? null;
     await refresh();
     return res.user;
   };
 
-  const login = async (email: string, role?: UserRole, password?: string) => {
-    const res = await authedJson<{ user: UserAccount; token: string }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, role, password }),
-    });
-    if (res.token) {
-      tokenRef.current = res.token;
+  const logout = async () => {
+    try {
+      await authedJson("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local session regardless of transient server error
+    } finally {
+      tokenRef.current = null;
+      await refresh();
     }
-    await refresh();
-    return res.user;
   };
 
   const adminClaim = async (passcode: string) => {
@@ -377,9 +376,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const adminLogout = async () => {
     try {
-      if (tokenRef.current) {
-        await authedJson("/api/auth/admin-logout", { method: "POST" });
-      }
+      await authedJson("/api/auth/admin-logout", { method: "POST" });
     } catch {
       // Clear local session regardless of transient server error
     } finally {
@@ -394,18 +391,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     email: string;
     role: UserRole;
     organizationName?: string;
-    password?: string;
+    password: string;
   }) => {
-    const res = await authedJson<{ user: UserAccount; token: string }>(
+    const res = await apiJson<{ user: UserAccount; token: string }>(
       "/api/auth/register",
       {
         method: "POST",
         body: JSON.stringify(payload),
       }
     );
-    if (res.token) {
-      tokenRef.current = res.token;
-    }
+    tokenRef.current = res.token ?? null;
     await refresh();
     return res.user;
   };
@@ -806,8 +801,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         loading,
         error,
         refresh,
-        switchRole,
         login,
+        logout,
         adminClaim,
         adminLogin,
         adminLogout,

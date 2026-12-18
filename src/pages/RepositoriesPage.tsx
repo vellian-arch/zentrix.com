@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ExternalLink, GitBranch, Search, Star } from "lucide-react";
 import PublicShell from "../components/PublicShell";
 import SafeImage from "../components/SafeImage";
@@ -8,11 +8,12 @@ import { safeExternalHref } from "../utils/url";
 
 export default function RepositoriesPage() {
   const { data, starPortfolioItem } = useMarketplace();
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [discipline, setDiscipline] = useState("ALL");
   const [starredIds, setStarredIds] = useState<string[]>([]);
 
-  const items = data?.freelancerProfile.portfolio ?? [];
+  const items = data?.publicPortfolio ?? data?.freelancerProfile.portfolio ?? [];
 
   const disciplines = useMemo(() => {
     const set = new Set(items.map((i) => i.discipline));
@@ -32,6 +33,10 @@ export default function RepositoriesPage() {
   }, [items, search, discipline]);
 
   async function handleStar(itemId: string) {
+    if (!data?.authenticated) {
+      navigate("/login?next=/repositories");
+      return;
+    }
     if (starredIds.includes(itemId)) return;
     setStarredIds((prev) => [...prev, itemId]);
     try {

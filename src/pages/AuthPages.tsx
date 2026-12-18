@@ -1,33 +1,61 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Shield } from "lucide-react";
+import { ArrowRight, Briefcase, Building2, CheckCircle2, Shield, UserCheck } from "lucide-react";
 import PublicShell from "../components/PublicShell";
-import SafeImage from "../components/SafeImage";
+import { workspaceForRole } from "../components/ProtectedRoute";
 import { useMarketplace } from "../context/MarketplaceContext";
 import type { UserRole } from "../shared/types";
 
-function workspaceForRole(role: UserRole) {
-  if (role === "ADMIN") return "/admin";
-  if (role === "COMPANY") return "/company";
-  if (role === "INDIVIDUAL_CLIENT") return "/individual-client";
-  return "/dashboard";
+function sanitizeNextPath(raw: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return null;
+  }
+  return trimmed;
+}
+
+function isNextPathAllowedForRole(nextPath: string, role: UserRole): boolean {
+  if (nextPath.startsWith("/dashboard") || nextPath.startsWith("/settings/payouts")) {
+    return role === "FREELANCER";
+  }
+  if (nextPath.startsWith("/company")) {
+    return role === "COMPANY";
+  }
+  if (nextPath.startsWith("/individual-client")) {
+    return role === "INDIVIDUAL_CLIENT";
+  }
+  if (nextPath.startsWith("/admin")) {
+    return role === "ADMIN";
+  }
+  return true;
 }
 
 export function LoginPage() {
-  const { login, switchRole } = useMarketplace();
+  const { data, login, logout, adminLogout } = useMarketplace();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("elena.vance@zentrix.dev");
+  const [searchParams] = useSearchParams();
+  const nextParam = sanitizeNextPath(searchParams.get("next"));
+
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const activeUser = data?.authenticated ? data.currentUser : null;
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const user = await login(email, undefined, password || undefined);
-      navigate(workspaceForRole(user?.role || "FREELANCER"));
+      const user = await login(email.trim(), password);
+      const role = user?.role || "FREELANCER";
+      if (nextParam && isNextPathAllowedForRole(nextParam, role)) {
+        navigate(nextParam);
+      } else {
+        navigate(workspaceForRole(role));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");
     } finally {
@@ -35,27 +63,46 @@ export function LoginPage() {
     }
   }
 
-  async function quickEnter(role: UserRole) {
-    if (role === "ADMIN") {
-      navigate("/admin");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await switchRole(role);
-      navigate(workspaceForRole(role));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not switch workspace");
-    } finally {
-      setBusy(false);
+  async function handleSwitchAccount() {
+    if (activeUser?.role === "ADMIN") {
+      await adminLogout();
+    } else {
+      await logout();
     }
   }
 
   return (
     <PublicShell>
       <div className="mx-auto max-w-4xl px-5 py-14 sm:px-8">
-        <div className="grid gap-8 lg:grid-cols-[1fr_1fr]">
+        {activeUser && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#DCE5F5] bg-[#EAF6FF] p-5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5143AE]">
+                Active Session
+              </p>
+              <p className="mt-1 text-sm font-bold text-[#1C2459]">
+                Signed in as {activeUser.firstName} {activeUser.lastName} ({activeUser.email})
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Link
+                to={workspaceForRole(activeUser.role)}
+                className="rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-[#D8F04A]"
+              >
+                Continue to Workspace
+              </Link>
+              <button
+                type="button"
+                onClick={() => void handleSwitchAccount()}
+                className="rounded-lg border border-[#DCE5F5] bg-white px-4 py-2 text-xs font-semibold text-[#1C2459] hover:border-[#FF7138]"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr]">
           <div className="rounded-2xl border border-[#DCE5F5] bg-white p-7 sm:p-8">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6757C8]">
               Account Sign In
@@ -64,7 +111,7 @@ export function LoginPage() {
               Welcome back to ZENTRIX
             </h1>
             <p className="mt-2 text-xs leading-5 text-[#59617F]">
-              Sign in with your account credentials or select an instant workspace role on the right. Admin Operations requires passcode verification.
+              Sign in with your registered email and password to manage contracts, proposals, deliveries, and payments.
             </p>
 
             <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -79,8 +126,10 @@ export function LoginPage() {
                   id="login-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
                   className="mt-1.5 h-11 w-full rounded-lg border border-[#DCE5F5] px-3.5 text-sm text-[#1C2459]"
                 />
               </div>
@@ -90,16 +139,17 @@ export function LoginPage() {
                   htmlFor="login-password"
                   className="block text-xs font-semibold text-[#1C2459]"
                 >
-                  Password <span className="font-normal text-[#59617F]">(or use Quick Workspace Access on the right)</span>
+                  Password
                 </label>
                 <input
                   id="login-password"
                   type="password"
                   required
+                  autoComplete="current-password"
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter account password"
+                  placeholder="Enter your password"
                   className="mt-1.5 h-11 w-full rounded-lg border border-[#DCE5F5] px-3.5 text-sm text-[#1C2459]"
                 />
               </div>
@@ -118,102 +168,95 @@ export function LoginPage() {
                 {busy ? "Signing in..." : "Sign in"}
               </button>
 
-              <div className="flex justify-between text-xs text-[#59617F]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#59617F]">
                 <Link to="/forgot-password" className="hover:text-[#6757C8]">
                   Forgot password?
                 </Link>
-                <Link to="/verify-email" className="hover:text-[#6757C8]">
-                  Verify email
+                <Link
+                  to={nextParam ? `/register?next=${encodeURIComponent(nextParam)}` : "/register"}
+                  className="font-semibold text-[#6757C8] hover:underline"
+                >
+                  New to ZENTRIX? Create an account →
                 </Link>
               </div>
             </form>
           </div>
 
-          <div className="rounded-2xl border border-[#DCE5F5] bg-[#EAF6FF]/70 p-7 sm:p-8">
-            <h2 className="font-display text-lg font-bold text-[#1C2459]">
-              Quick Workspace Access
-            </h2>
-            <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
-              Inspect each marketplace role immediately with live synced agreements, checkouts, and admin controls.
-            </p>
-            <div className="mt-5 space-y-3">
-              <button
-                type="button"
-                onClick={() => void quickEnter("FREELANCER")}
-                className="flex w-full items-center gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 text-left transition-colors hover:border-[#6757C8]"
-              >
-                <SafeImage
-                  src="/src/assets/images/avatar_freelancer_lead_1797447804098.jpg"
-                  alt="Elena Vance"
-                  className="h-10 w-10 shrink-0 rounded-full border border-[#DCE5F5] object-cover"
-                />
-                <div>
-                  <p className="text-sm font-bold text-[#1C2459]">
-                    Elena Vance · Freelancer
-                  </p>
-                  <p className="text-xs text-[#59617F]">
-                    Portfolio, applications, deliverables & Stripe payouts
-                  </p>
-                </div>
-              </button>
+          <div className="flex flex-col justify-between rounded-2xl border border-[#DCE5F5] bg-[#EAF6FF]/70 p-7 sm:p-8">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#5143AE]">
+                Get Started
+              </p>
+              <h2 className="mt-2 font-display text-xl font-bold text-[#1C2459]">
+                Choose how you work on ZENTRIX
+              </h2>
+              <p className="mt-2 text-xs leading-5 text-[#59617F]">
+                Create your own verified account in seconds. Every workspace syncs live with 40/60 escrow agreements and automated payouts.
+              </p>
 
-              <button
-                type="button"
-                onClick={() => void quickEnter("COMPANY")}
-                className="flex w-full items-center gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 text-left transition-colors hover:border-[#6757C8]"
-              >
-                <SafeImage
-                  src="/src/assets/images/avatar_marcus_lead_1797449893226.jpg"
-                  alt="Marcus Lindqvist"
-                  className="h-10 w-10 shrink-0 rounded-full border border-[#DCE5F5] object-cover"
-                />
-                <div>
-                  <p className="text-sm font-bold text-[#1C2459]">
-                    Nordkapp Systems · Company
-                  </p>
-                  <p className="text-xs text-[#59617F]">
-                    Hiring pipeline, 40%/60% project checkout & review
-                  </p>
-                </div>
-              </button>
+              <div className="mt-5 space-y-3">
+                <Link
+                  to="/register?role=FREELANCER"
+                  className="flex items-start gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 transition-colors hover:border-[#6757C8]"
+                >
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1C2459] text-[#D8F04A]">
+                    <Briefcase className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-[#1C2459]">Freelancer Account</p>
+                    <p className="text-xs text-[#59617F]">
+                      Build your engineering portfolio, apply to scoped briefs, and connect Stripe, PayPal, or Payoneer payouts.
+                    </p>
+                  </div>
+                </Link>
 
-              <button
-                type="button"
-                onClick={() => void quickEnter("INDIVIDUAL_CLIENT")}
-                className="flex w-full items-center gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 text-left transition-colors hover:border-[#6757C8]"
-              >
-                <SafeImage
-                  src="/src/assets/images/avatar_priya_founder_1797449894635.jpg"
-                  alt="Priya Nair"
-                  className="h-10 w-10 shrink-0 rounded-full border border-[#DCE5F5] object-cover"
-                />
-                <div>
-                  <p className="text-sm font-bold text-[#1C2459]">
-                    Priya Nair · Individual Client
-                  </p>
-                  <p className="text-xs text-[#59617F]">
-                    Post briefs, accept proposals & release milestones
-                  </p>
-                </div>
-              </button>
+                <Link
+                  to="/register?role=COMPANY"
+                  className="flex items-start gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 transition-colors hover:border-[#6757C8]"
+                >
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#6757C8] text-white">
+                    <Building2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-[#1C2459]">Company Organization</p>
+                    <p className="text-xs text-[#59617F]">
+                      Publish roles, sponsor hackathons, review deliverables, and execute milestone checkouts.
+                    </p>
+                  </div>
+                </Link>
 
-              <button
-                type="button"
-                onClick={() => void quickEnter("ADMIN")}
-                className="flex w-full items-center gap-3.5 rounded-xl border border-[#6757C8]/40 bg-white p-4 text-left transition-colors hover:border-[#6757C8]"
+                <Link
+                  to="/register?role=INDIVIDUAL_CLIENT"
+                  className="flex items-start gap-3.5 rounded-xl border border-[#DCE5F5] bg-white p-4 transition-colors hover:border-[#6757C8]"
+                >
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FF7138] text-[#1C2459]">
+                    <UserCheck className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-[#1C2459]">Individual Client</p>
+                    <p className="text-xs text-[#59617F]">
+                      Post scoped founder briefs, review proposals, and approve 40%/60% milestones.
+                    </p>
+                  </div>
+                </Link>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-between border-t border-[#DCE5F5] pt-4 text-xs">
+              <Link
+                to="/admin"
+                className="inline-flex items-center gap-1.5 font-medium text-[#59617F] hover:text-[#1C2459]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1C2459] text-[#D8F04A]">
-                  <Shield className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-[#1C2459]">
-                    Soren Keller · Admin Operations
-                  </p>
-                  <p className="text-xs text-[#59617F]">
-                    Settlement ledger, payout retries, disputes & verifications
-                  </p>
-                </div>
-              </button>
+                <Shield className="h-3.5 w-3.5" />
+                <span>Admin Operations Gate</span>
+              </Link>
+              <Link
+                to="/register"
+                className="inline-flex items-center gap-1 font-bold text-[#1C2459] hover:text-[#6757C8]"
+              >
+                <span>Register now</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
           </div>
         </div>
@@ -223,32 +266,84 @@ export function LoginPage() {
 }
 
 export function RegisterPage() {
-  const { register } = useMarketplace();
+  const { data, register, logout, adminLogout } = useMarketplace();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextParam = sanitizeNextPath(searchParams.get("next"));
+  const initialRoleParam = searchParams.get("role");
+  const initialRole: UserRole =
+    initialRoleParam === "COMPANY" || initialRoleParam === "INDIVIDUAL_CLIENT"
+      ? initialRoleParam
+      : "FREELANCER";
 
-  const [role, setRole] = useState<UserRole>("FREELANCER");
+  const [role, setRole] = useState<UserRole>(initialRole);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (
+      initialRoleParam === "FREELANCER" ||
+      initialRoleParam === "COMPANY" ||
+      initialRoleParam === "INDIVIDUAL_CLIENT"
+    ) {
+      setRole(initialRoleParam);
+    }
+  }, [initialRoleParam]);
+
+  const activeUser = data?.authenticated ? data.currentUser : null;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError("");
+
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    const cleanEmail = email.trim();
+    const cleanOrg = organizationName.trim();
+
+    if (!cleanFirst || !cleanLast) {
+      setError("First name and last name are required.");
+      return;
+    }
+    if (role === "COMPANY" && !cleanOrg) {
+      setError("Organization name is required for company accounts.");
+      return;
+    }
+    if (!cleanEmail) {
+      setError("Valid email address is required.");
+      return;
+    }
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setBusy(true);
     try {
       const user = await register({
-        firstName,
-        lastName,
-        email,
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        email: cleanEmail,
         role,
-        organizationName: role === "COMPANY" ? organizationName : undefined,
-        password: password || undefined,
+        organizationName: role === "COMPANY" ? cleanOrg : undefined,
+        password,
       });
-      navigate(workspaceForRole(user?.role || role));
+      const resolvedRole = user?.role || role;
+      if (nextParam && isNextPathAllowedForRole(nextParam, resolvedRole)) {
+        navigate(nextParam);
+      } else {
+        navigate(workspaceForRole(resolvedRole));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create account");
     } finally {
@@ -259,6 +354,31 @@ export function RegisterPage() {
   return (
     <PublicShell>
       <div className="mx-auto max-w-xl px-5 py-14 sm:px-8">
+        {activeUser && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5F5] bg-[#EAF6FF] p-4 text-xs">
+            <span className="font-semibold text-[#1C2459]">
+              Currently signed in as {activeUser.email}.
+            </span>
+            <div className="flex items-center gap-3">
+              <Link
+                to={workspaceForRole(activeUser.role)}
+                className="font-bold text-[#6757C8] hover:underline"
+              >
+                Open Workspace
+              </Link>
+              <button
+                type="button"
+                onClick={() =>
+                  void (activeUser.role === "ADMIN" ? adminLogout() : logout())
+                }
+                className="font-semibold text-[#B83D0D] hover:underline"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="rounded-2xl border border-[#DCE5F5] bg-white p-7 sm:p-9">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6757C8]">
             Create Account
@@ -266,6 +386,9 @@ export function RegisterPage() {
           <h1 className="mt-2 font-display text-2xl font-bold text-[#1C2459]">
             Join the ZENTRIX network
           </h1>
+          <p className="mt-1.5 text-xs text-[#59617F]">
+            Register as a freelancer, company organization, or individual client.
+          </p>
 
           <div className="mt-6 grid grid-cols-3 gap-1 rounded-lg border border-[#DCE5F5] bg-[#F4F7FF] p-1">
             {(
@@ -278,7 +401,10 @@ export function RegisterPage() {
               <button
                 key={val}
                 type="button"
-                onClick={() => setRole(val)}
+                onClick={() => {
+                  setRole(val);
+                  setError("");
+                }}
                 className={`rounded-md py-2 text-xs font-semibold transition-colors ${
                   role === val
                     ? "bg-[#1C2459] text-white"
@@ -299,6 +425,7 @@ export function RegisterPage() {
                 <input
                   type="text"
                   required
+                  autoComplete="given-name"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                   className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
@@ -311,6 +438,7 @@ export function RegisterPage() {
                 <input
                   type="text"
                   required
+                  autoComplete="family-name"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
@@ -326,6 +454,7 @@ export function RegisterPage() {
                 <input
                   type="text"
                   required
+                  autoComplete="organization"
                   value={organizationName}
                   onChange={(e) => setOrganizationName(e.target.value)}
                   placeholder="e.g., Meridian Cloud Labs"
@@ -341,36 +470,70 @@ export function RegisterPage() {
               <input
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@domain.com"
                 className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#1C2459]">
-                Password
-              </label>
-              <input
-                type="password"
-                minLength={8}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
-                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-[#1C2459]">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  required
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#1C2459]">
+                  Confirm password
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  required
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+                />
+              </div>
             </div>
 
-            {error && <p className="text-xs text-[#DC2626]">{error}</p>}
+            {error && (
+              <p className="text-xs font-medium text-[#DC2626]" role="alert">
+                {error}
+              </p>
+            )}
 
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-lg bg-[#6757C8] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#5143AE]"
+              className="w-full rounded-lg bg-[#6757C8] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#5143AE] disabled:opacity-60"
             >
               {busy ? "Creating account..." : "Create ZENTRIX account"}
             </button>
+
+            <div className="flex items-center justify-between pt-2 text-xs text-[#59617F]">
+              <span>Already have an account?</span>
+              <Link
+                to={nextParam ? `/login?next=${encodeURIComponent(nextParam)}` : "/login"}
+                className="font-semibold text-[#1C2459] hover:text-[#6757C8] hover:underline"
+              >
+                Sign in instead →
+              </Link>
+            </div>
           </form>
         </div>
       </div>
@@ -409,14 +572,23 @@ export function ForgotPasswordPage() {
           {sent ? (
             <div className="mt-4 space-y-4">
               <p className="text-sm text-[#59617F]">
-                If an account exists for <span className="font-semibold text-[#1C2459]">{email}</span>, a reset token has been issued.
+                If an account exists for{" "}
+                <span className="font-semibold text-[#1C2459]">{email}</span>, your reset request has been logged. If you are already signed in, you can update your password directly below.
               </p>
-              <Link
-                to="/reset-password"
-                className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
-              >
-                Continue to reset password
-              </Link>
+              <div className="flex flex-wrap gap-3">
+                <Link
+                  to="/reset-password"
+                  className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Continue to reset password
+                </Link>
+                <Link
+                  to="/login"
+                  className="inline-flex rounded-lg border border-[#DCE5F5] px-4 py-2 text-xs font-semibold text-[#1C2459]"
+                >
+                  Back to Sign in
+                </Link>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -434,8 +606,13 @@ export function ForgotPasswordPage() {
                 disabled={busy}
                 className="w-full rounded-lg bg-[#6757C8] py-2.5 text-sm font-semibold text-white disabled:opacity-60"
               >
-                {busy ? "Issuing token..." : "Send reset link"}
+                {busy ? "Submitting request..." : "Send reset link"}
               </button>
+              <div className="text-center text-xs text-[#59617F]">
+                <Link to="/login" className="hover:text-[#1C2459] hover:underline">
+                  Back to Sign in
+                </Link>
+              </div>
             </form>
           )}
         </div>
@@ -454,7 +631,7 @@ export function ResetPasswordPage() {
   const [error, setError] = useState("");
 
   const hasActiveSession = Boolean(
-    data?.currentUser && data.currentUser.role !== "ADMIN"
+    data?.authenticated && data.currentUser && data.currentUser.role !== "ADMIN"
   );
 
   async function handleSubmit(e: React.FormEvent) {
@@ -480,15 +657,18 @@ export function ResetPasswordPage() {
           </h1>
           {done ? (
             <div className="mt-4 space-y-4">
-              <p className="text-sm font-semibold text-[#16A34A]">
-                Password updated successfully.
+              <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#16A34A]">
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Password updated successfully.</span>
               </p>
-              <Link
-                to="/login"
-                className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
-              >
-                Sign in
-              </Link>
+              <div>
+                <Link
+                  to={hasActiveSession ? workspaceForRole(data?.currentUser?.role) : "/login"}
+                  className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
+                >
+                  {hasActiveSession ? "Back to Workspace" : "Sign in"}
+                </Link>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -507,15 +687,20 @@ export function ResetPasswordPage() {
                   />
                 </div>
               )}
-              <input
-                type="password"
-                minLength={8}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="New password (8+ characters)"
-                className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
-              />
+              <div>
+                <label className="block text-xs font-semibold text-[#1C2459]">
+                  New password
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="New password (8+ characters)"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+                />
+              </div>
               {error && <p className="text-xs text-[#DC2626]">{error}</p>}
               <button
                 type="submit"
@@ -536,13 +721,18 @@ export function VerifyEmailPage() {
   const { data, verifyEmail } = useMarketplace();
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const verified = confirmed || Boolean(data?.currentUser?.emailVerified);
+  const [error, setError] = useState("");
+  const activeUser = data?.authenticated ? data.currentUser : null;
+  const verified = confirmed || Boolean(activeUser?.emailVerified);
 
   async function handleVerify() {
     setBusy(true);
+    setError("");
     try {
       await verifyEmail();
       setConfirmed(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not verify email");
     } finally {
       setBusy(false);
     }
@@ -555,30 +745,47 @@ export function VerifyEmailPage() {
           <h1 className="font-display text-2xl font-bold text-[#1C2459]">
             Email Verification
           </h1>
-          <p className="mt-2 text-sm text-[#59617F]">
-            {verified
-              ? `Your email (${data?.currentUser?.email ?? "account"}) is verified and ready for contracts and payouts.`
-              : "Confirm your email address to unlock agreement confirmation and payout rails."}
-          </p>
-          <div className="mt-5">
-            {verified ? (
+          {!activeUser ? (
+            <div className="mt-3 space-y-4">
+              <p className="text-sm text-[#59617F]">
+                Sign in to your account to view or confirm your email verification status.
+              </p>
               <Link
-                to="/login"
+                to="/login?next=/verify-email"
                 className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2.5 text-xs font-semibold text-white"
               >
-                Continue to workspace
+                Sign in
               </Link>
-            ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleVerify()}
-                className="rounded-lg bg-[#6757C8] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
-              >
-                {busy ? "Verifying..." : "Verify Email Now"}
-              </button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <>
+              <p className="mt-2 text-sm text-[#59617F]">
+                {verified
+                  ? `Your email (${activeUser.email}) is verified and ready for contracts and payouts.`
+                  : "Confirm your email address to unlock agreement confirmation and payout rails."}
+              </p>
+              {error && <p className="mt-3 text-xs text-[#DC2626]">{error}</p>}
+              <div className="mt-5">
+                {verified ? (
+                  <Link
+                    to={workspaceForRole(activeUser.role)}
+                    className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2.5 text-xs font-semibold text-white"
+                  >
+                    Continue to workspace
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleVerify()}
+                    className="rounded-lg bg-[#6757C8] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    {busy ? "Verifying..." : "Verify Email Now"}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </PublicShell>
