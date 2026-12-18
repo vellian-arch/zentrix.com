@@ -2458,6 +2458,7 @@ function sanitizeHackathonForViewer(
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
     netWinnerPool: hack.prizePool,
+    reconciledProcessingFee: 0,
     entries: hack.entries.map((entry) => {
       const {
         participantUserId: _omitParticipantUserId,
