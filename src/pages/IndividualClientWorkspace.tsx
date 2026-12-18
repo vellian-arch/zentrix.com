@@ -110,7 +110,7 @@ export default function IndividualClientWorkspace() {
             Client Project Workspace
           </h1>
           <p className="mt-1.5 text-sm text-[#59617F]">
-            Commission scoped technical builds with clear 40% kickoff and 60% completion milestones.
+            Manage technical projects with clear kickoff and completion payment milestones.
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-[#DCE5F5] bg-[#1C2459]">
