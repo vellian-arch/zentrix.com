@@ -334,7 +334,7 @@ export function RegisterPage() {
 
     setBusy(true);
     try {
-      const user = await register({
+      const registration = await register({
         firstName: cleanFirst,
         lastName: cleanLast,
         email: cleanEmail,
@@ -342,8 +342,13 @@ export function RegisterPage() {
         organizationName: role === "COMPANY" ? cleanOrg : undefined,
         password,
       });
+      const user = registration.user;
       if (user?.emailVerified !== true) {
-        navigate("/verify-email");
+        navigate(
+          registration.emailVerificationSent
+            ? "/verify-email"
+            : "/verify-email?delivery=unavailable"
+        );
         return;
       }
       const resolvedRole = user?.role || role;
@@ -729,6 +734,7 @@ export function VerifyEmailPage() {
   const { data, verifyEmail } = useMarketplace();
   const [searchParams] = useSearchParams();
   const verificationToken = searchParams.get("token") ?? "";
+  const emailDeliveryUnavailable = searchParams.get("delivery") === "unavailable";
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
@@ -774,6 +780,8 @@ export function VerifyEmailPage() {
                   ? `Your email (${activeUser?.email ?? "address"}) is verified and ready for ZENTRIX features.`
                   : verificationToken
                     ? "Confirming the email address associated with this secure verification link."
+                    : emailDeliveryUnavailable
+                    ? "Your account was created, but the verification email could not be sent. Check your email configuration or try resending the link."
                     : `We need to verify ${activeUser?.email ?? "your email address"} before you can use marketplace features. Check your inbox for the verification link.`}
               </p>
               {error && <p className="mt-3 text-xs text-[#DC2626]">{error}</p>}
