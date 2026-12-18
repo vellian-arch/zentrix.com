@@ -6,109 +6,7 @@ import CheckoutModal from "../components/CheckoutModal";
 import DisputeModal from "../components/DisputeModal";
 import { useMarketplace } from "../context/MarketplaceContext";
 import { safeExternalHref } from "../utils/url";
-import type { ApplicationStatus, ProjectAgreement, PublicFreelancerProfile } from "../shared/types";
-import { safeExternalHref } from "../utils/url";
-
-function FreelancerProposalProfile({
-  profile,
-}: {
-  profile?: PublicFreelancerProfile;
-}) {
-  if (!profile) {
-    return (
-      <p className="mt-4 rounded-lg bg-[#F4F7FF] px-4 py-3 text-xs text-[#59617F]">
-        The freelancer has not added a public profile preview yet.
-      </p>
-    );
-  }
-
-  const websiteHref = safeExternalHref(profile.websiteUrl);
-  const portfolio = profile.portfolio ?? [];
-  const skills = profile.skills ?? [];
-
-  return (
-    <details className="mt-4 rounded-xl border border-[#DCE5F5] bg-[#F8FAFF]">
-      <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-[#1C2459]">
-        View freelancer profile, skills & portfolio
-      </summary>
-      <div className="space-y-4 border-t border-[#DCE5F5] p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[#1C2459]">{profile.headline || "Independent Specialist"}</p>
-            {profile.location && <p className="mt-1 text-xs text-[#59617F]">{profile.location}</p>}
-          </div>
-          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-            <span className="rounded-full bg-white px-2.5 py-1 text-[#59617F]">
-              {profile.availability === "AVAILABLE" ? "Available" : profile.availability === "LIMITED" ? "Limited availability" : "Currently booked"}
-            </span>
-            {profile.identityVerified && (
-              <span className="rounded-full bg-[#E8F7EE] px-2.5 py-1 text-[#167A3D]">Identity verified</span>
-            )}
-          </div>
-        </div>
-
-        {profile.bio && (
-          <div>
-            <h3 className="text-xs font-semibold text-[#1C2459]">About</h3>
-            <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#59617F]">{profile.bio}</p>
-          </div>
-        )}
-
-        <div>
-          <h3 className="text-xs font-semibold text-[#1C2459]">Skills & experience</h3>
-          {skills.length === 0 ? (
-            <p className="mt-1 text-xs text-[#59617F]">No skills listed yet.</p>
-          ) : (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {skills.map((skill) => (
-                <span key={skill.id} className="rounded-lg border border-[#DCE5F5] bg-white px-2.5 py-1.5 text-xs text-[#1C2459]">
-                  {skill.name} · {skill.proficiency.toLowerCase()} · {skill.yearsExperience} yrs
-                  {skill.verified ? " · Verified" : ""}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div>
-          <h3 className="text-xs font-semibold text-[#1C2459]">Portfolio & previous work</h3>
-          {portfolio.length === 0 ? (
-            <p className="mt-1 text-xs text-[#59617F]">No portfolio projects published yet.</p>
-          ) : (
-            <div className="mt-2 grid gap-3 lg:grid-cols-2">
-              {portfolio.map((item) => {
-                const repositoryHref = safeExternalHref(item.repositoryUrl);
-                const liveHref = safeExternalHref(item.liveUrl);
-                return (
-                  <article key={item.id} className="rounded-lg border border-[#DCE5F5] bg-white p-3.5">
-                    <p className="font-semibold text-sm text-[#1C2459]">{item.title}</p>
-                    <p className="mt-1 text-xs text-[#6757C8]">{item.role} · {item.discipline}</p>
-                    <p className="mt-2 text-xs leading-5 text-[#59617F]">{item.summary}</p>
-                    {item.stack?.length > 0 && (
-                      <p className="mt-2 text-[11px] text-[#59617F]">Stack: {item.stack.join(", ")}</p>
-                    )}
-                    {item.metrics && <p className="mt-1 text-[11px] font-medium text-[#1C2459]">Results: {item.metrics}</p>}
-                    {(repositoryHref || liveHref) && (
-                      <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
-                        {repositoryHref && <a href={repositoryHref} target="_blank" rel="noopener noreferrer" className="text-[#6757C8] hover:underline">Repository</a>}
-                        {liveHref && <a href={liveHref} target="_blank" rel="noopener noreferrer" className="text-[#6757C8] hover:underline">Live project</a>}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap gap-3 text-xs font-semibold">
-          {profile.githubHandle && <span className="text-[#59617F]">GitHub: {profile.githubHandle}</span>}
-          {websiteHref && <a href={websiteHref} target="_blank" rel="noopener noreferrer" className="text-[#6757C8] hover:underline">Personal website</a>}
-        </div>
-      </div>
-    </details>
-  );
-}
+import type { ApplicationStatus, ProjectAgreement } from "../shared/types";
 
 export default function IndividualClientWorkspace() {
   const {
@@ -572,9 +470,6 @@ export default function IndividualClientWorkspace() {
                   </div>
                 </div>
                 <p className="mt-3 text-sm leading-6 text-[#59617F]">{app.coverNote}</p>
-                <FreelancerProposalProfile
-                  profile={data?.publicFreelancerProfiles?.[app.freelancerId]}
-                />
                 {profile && (
                   <div className="mt-5 rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
