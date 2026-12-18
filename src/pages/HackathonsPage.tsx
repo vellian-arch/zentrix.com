@@ -207,9 +207,9 @@ export default function HackathonsPage() {
                     <div className="flex items-center gap-2">
                       <Trophy className="h-4 w-4 text-[#B83D0D]" />
                       <div>
-                        <p className="text-[#59617F]">Prize Pool</p>
+                        <p className="text-[#59617F]">Winner Pool</p>
                         <p className="font-mono font-semibold tabular-nums text-[#1C2459]">
-                          ${hack.prizePool.toLocaleString()}
+                          ${hack.netWinnerPool.toLocaleString()}
                         </p>
                       </div>
                     </div>
@@ -416,8 +416,8 @@ export default function HackathonsPage() {
               Register for {activeModal.title}
             </h2>
             <p className="mt-1.5 text-xs text-[#59617F]">
-              Track: {activeModal.track} · Prize Pool $
-              {activeModal.prizePool.toLocaleString()}
+              Track: {activeModal.track} · Winner Pool $
+              {activeModal.netWinnerPool.toLocaleString()}
             </p>
             <form onSubmit={handleRegister} className="mt-5 space-y-4">
               <div>
