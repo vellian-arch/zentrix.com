@@ -231,6 +231,17 @@ test(
       const jobId = jobResult.data.job.id;
       assert.ok(jobId);
 
+      const blockedUnverifiedApplication = await api(`/api/jobs/${jobId}/apply`, {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          proposedRate: 1200,
+          estimatedDays: 14,
+          coverNote: "This application must be blocked until the organization is verified.",
+        },
+      });
+      assert.equal(blockedUnverifiedApplication.response.status, 404);
+
       const unverifiedPublicJobs = await api("/api/jobs");
       assert.ok(!unverifiedPublicJobs.data.data.some((job) => job.id === jobId));
 
