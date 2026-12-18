@@ -158,6 +158,18 @@ test(
       });
       assert.equal(adminClaim.response.status, 201, JSON.stringify(adminClaim.data));
       const adminToken = adminClaim.data.token;
+      const individualJob = await api("/api/jobs", {
+        token: outsiderToken,
+        method: "POST",
+        body: {
+          title: "Individual Client Smoke Brief",
+          summary: "A public client-owned project brief.",
+          minimumBudget: 500,
+          maximumBudget: 2500,
+          deadlineDays: 21,
+        },
+      });
+      assert.equal(individualJob.response.status, 201);
       const companyOrgId = companyReg.data.user.organizationId;
       const verifyCompany = await api(`/api/admin/organizations/${companyOrgId}/verification`, {
         token: adminToken,
@@ -181,6 +193,11 @@ test(
 
       const verifiedPublicJobs = await api("/api/jobs");
       assert.ok(verifiedPublicJobs.data.data.some((job) => job.id === jobId));
+      const publicIndividualJob = verifiedPublicJobs.data.data.find(
+        (job) => job.id === individualJob.data.job.id
+      );
+      assert.ok(publicIndividualJob);
+      assert.equal(publicIndividualJob.clientUserId, undefined);
 
       const hackathonResult = await api("/api/hackathons", {
         token: companyToken,
@@ -213,6 +230,10 @@ test(
         body: { repoUrl: "https://github.com/example/hackathon-smoke" },
       });
       assert.equal(freelancerSubmission.response.status, 200);
+      const publicHackathons = await api("/api/marketplace/bootstrap");
+      const publicHack = publicHackathons.data.hackathons.find((item) => item.id === hackathonId);
+      assert.ok(publicHack);
+      assert.equal(publicHack.entries[0].participantUserId, undefined);
 
       const profileUpdate = await api("/api/freelancer/profile", {
         token: freelancerToken,
@@ -275,12 +296,20 @@ test(
       assert.equal(preview.bio, "Builds reliable APIs and developer platforms.");
       assert.equal(preview.skills?.[0]?.name, "TypeScript");
       assert.equal(preview.portfolio?.[0]?.title, "Smoke Test API");
-      assert.ok(companyBootstrap.data.applications.some((item) => item.id === applicationId));
+      const companyApplication = companyBootstrap.data.applications.find(
+        (item) => item.id === applicationId
+      );
+      assert.ok(companyApplication);
+      assert.equal(companyApplication.freelancerEmail, "");
 
       const freelancerBootstrap = await api("/api/marketplace/bootstrap", { token: freelancerToken });
       assert.equal(freelancerBootstrap.response.status, 200);
       assert.deepEqual(freelancerBootstrap.data.publicFreelancerProfiles, {});
       assert.equal(freelancerBootstrap.data.freelancerProfile.headline, "Senior TypeScript Engineer");
+      assert.equal(
+        freelancerBootstrap.data.applications.find((item) => item.id === applicationId).freelancerEmail,
+        "freelancer-smoke@example.test"
+      );
 
       const outsiderBootstrap = await api("/api/marketplace/bootstrap", { token: outsiderToken });
       assert.equal(outsiderBootstrap.response.status, 200);
