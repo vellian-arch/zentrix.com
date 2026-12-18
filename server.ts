@@ -3437,7 +3437,20 @@ async function startServer() {
     const rateNum = proposedRate !== undefined ? Number(proposedRate) : job.minimumBudget;
     const daysNum = estimatedDays !== undefined ? Number(estimatedDays) : job.deadlineDays;
     if (!Number.isFinite(rateNum) || rateNum < 100 || rateNum > 1_000_000) {
-      res.status(400).json({ message: "Proposed rate must be between $100 and $1,000,000." });
+      res.status(400).json({ message: "Expected payout must be between $100 and $1,000,000." });
+      return;
+    }
+    const commissionPct = state.platformSettings?.platformCommissionRate ?? 40;
+    if (!Number.isFinite(commissionPct) || commissionPct < 0 || commissionPct >= 100) {
+      res.status(503).json({ message: "Project pricing is temporarily unavailable. Please try again later." });
+      return;
+    }
+    const clientProjectPrice = calculateClientProjectPrice(rateNum, commissionPct);
+    if (clientProjectPrice > job.maximumBudget) {
+      const maximumPayout = Math.floor(job.maximumBudget * (100 - commissionPct) / 100);
+      res.status(400).json({
+        message: `Your expected payout is above this project's approved budget. The maximum expected payout for this project is ${maximumPayout.toLocaleString()} ${job.currency}.`,
+      });
       return;
     }
     if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 365) {
@@ -3509,6 +3522,24 @@ async function startServer() {
       res.status(400).json({ message: "Invalid application status." });
       return;
     }
+    if (status === "ACCEPTED") {
+      const job = state.jobs.find((item) => item.id === appItem.jobId);
+      if (!job) {
+        res.status(404).json({ message: "The project linked to this proposal no longer exists." });
+        return;
+      }
+      const commissionPct = state.platformSettings?.platformCommissionRate ?? 40;
+      const approvedProjectPrice = appItem.freelancerPayoutQuote !== undefined
+        ? calculateClientProjectPrice(appItem.freelancerPayoutQuote, commissionPct)
+        : Number(appItem.proposedRate);
+      if (!Number.isFinite(approvedProjectPrice) || approvedProjectPrice > job.maximumBudget) {
+        res.status(409).json({
+          message: "This proposal is above the project's current approved budget. Please agree on a revised payout with the freelancer before accepting.",
+        });
+        return;
+      }
+    }
+
     appItem.status = status;
     appItem.updatedAt = new Date().toISOString();
 
