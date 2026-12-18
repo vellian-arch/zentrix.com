@@ -5,6 +5,7 @@ import SafeImage from "../components/SafeImage";
 import CheckoutModal from "../components/CheckoutModal";
 import DisputeModal from "../components/DisputeModal";
 import { useMarketplace } from "../context/MarketplaceContext";
+import { safeExternalHref } from "../utils/url";
 import type { ApplicationStatus, ProjectAgreement } from "../shared/types";
 
 export default function IndividualClientWorkspace() {
@@ -53,6 +54,8 @@ export default function IndividualClientWorkspace() {
   const clientAgreements = (data?.agreements ?? []).filter(
     (a) => a.ownerType === "INDIVIDUAL_CLIENT"
   );
+
+  const clientFreelancerProfiles = data?.publicFreelancerProfiles ?? {};
 
   const navItems = [
     {
@@ -433,7 +436,17 @@ export default function IndividualClientWorkspace() {
               </p>
             </div>
           ) : (
-            clientApps.map((app) => (
+            clientApps.map((app) => {
+              const profile = clientFreelancerProfiles[app.freelancerId];
+              const githubUrl = safeExternalHref(
+                profile?.githubHandle
+                  ? profile.githubHandle.startsWith("http")
+                    ? profile.githubHandle
+                    : `https://github.com/${profile.githubHandle.replace(/^@/, "")}`
+                  : undefined
+              );
+              const websiteUrl = safeExternalHref(profile?.websiteUrl);
+              return (
               <div
                 key={app.id}
                 className="rounded-xl border border-[#DCE5F5] bg-white p-6"
@@ -457,6 +470,76 @@ export default function IndividualClientWorkspace() {
                   </div>
                 </div>
                 <p className="mt-3 text-sm leading-6 text-[#59617F]">{app.coverNote}</p>
+                {profile && (
+                  <div className="mt-5 rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#1C2459]">
+                        Freelancer profile
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                        {profile.identityVerified && (
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
+                            Identity verified
+                          </span>
+                        )}
+                        <span className="rounded-full bg-white px-2.5 py-1 text-[#59617F]">
+                          {profile.availability.replaceAll("_", " ")}
+                        </span>
+                      </div>
+                    </div>
+                    {profile.bio && (
+                      <p className="mt-2 text-sm leading-6 text-[#59617F]">{profile.bio}</p>
+                    )}
+                    {profile.location && (
+                      <p className="mt-2 text-xs text-[#59617F]">Location: {profile.location}</p>
+                    )}
+                    {(githubUrl || websiteUrl) && (
+                      <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold text-[#6757C8]">
+                        {githubUrl && <a href={githubUrl} target="_blank" rel="noreferrer" className="hover:underline">GitHub profile ↗</a>}
+                        {websiteUrl && <a href={websiteUrl} target="_blank" rel="noreferrer" className="hover:underline">Website ↗</a>}
+                      </div>
+                    )}
+                    {profile.skills.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#59617F]">Skills</p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {profile.skills.slice(0, 8).map((skill) => (
+                            <span key={skill.id} className="rounded-full border border-[#DCE5F5] bg-white px-2.5 py-1 text-[11px] text-[#1C2459]">
+                              {skill.name} · {skill.proficiency.toLowerCase()}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {profile.portfolio.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#59617F]">Selected portfolio work</p>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          {profile.portfolio.slice(0, 2).map((item) => {
+                            const repoUrl = safeExternalHref(item.repositoryUrl);
+                            const liveUrl = safeExternalHref(item.liveUrl);
+                            return (
+                              <div key={item.id} className="rounded-lg border border-[#DCE5F5] bg-white p-3">
+                                <p className="text-xs font-semibold text-[#1C2459]">{item.title}</p>
+                                <p className="mt-1 text-xs leading-5 text-[#59617F]">{item.summary}</p>
+                                <p className="mt-2 text-[11px] text-[#59617F]">{item.role} · {item.discipline}</p>
+                                {item.stack.length > 0 && (
+                                  <p className="mt-1 text-[11px] text-[#59617F]">Stack: {item.stack.slice(0, 5).join(", ")}</p>
+                                )}
+                                {(repoUrl || liveUrl) && (
+                                  <div className="mt-2 flex gap-3 text-[11px] font-semibold text-[#6757C8]">
+                                    {repoUrl && <a href={repoUrl} target="_blank" rel="noreferrer" className="hover:underline">Repository ↗</a>}
+                                    {liveUrl && <a href={liveUrl} target="_blank" rel="noreferrer" className="hover:underline">Live project ↗</a>}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {app.status !== "ACCEPTED" && app.status !== "REJECTED" && app.status !== "WITHDRAWN" && (
                   <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#DCE5F5] pt-4">
                     {(
@@ -510,7 +593,8 @@ export default function IndividualClientWorkspace() {
                   </div>
                 )}
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
