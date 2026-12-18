@@ -756,6 +756,20 @@ export function VerifyEmailPage() {
     }
   }
 
+  async function handleResend() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await verifyEmail();
+      setConfirmed(result.verified);
+      setEmailSent(result.emailSent);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend verification email");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <PublicShell>
       <div className="mx-auto max-w-md px-5 py-16">
@@ -789,6 +803,27 @@ export function VerifyEmailPage() {
                         : `We need to verify ${activeUser?.email ?? "your email address"} before you can use marketplace features. Check your inbox for the verification link.`}
               </p>
               {error && <p className="mt-3 text-xs text-[#DC2626]">{error}</p>}
+              {error && verificationToken && (
+                <div className="mt-3">
+                  {activeUser ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleResend()}
+                      className="text-xs font-semibold text-[#5143AE] underline disabled:opacity-60"
+                    >
+                      Request a fresh verification link
+                    </button>
+                  ) : (
+                    <Link
+                      to="/login?next=/verify-email"
+                      className="text-xs font-semibold text-[#5143AE] underline"
+                    >
+                      Sign in to request a fresh verification link
+                    </Link>
+                  )}
+                </div>
+              )}
               <div className="mt-5">
                 {verified && activeUser ? (
                   <Link
