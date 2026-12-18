@@ -20,7 +20,9 @@ export default function CompaniesPage() {
   const [reviewNotice, setReviewNotice] = useState("");
   const [reviewError, setReviewError] = useState("");
 
-  const companies = data?.companies ?? [];
+  const companies = (data?.companies ?? []).filter(
+    (organization) => organization.verified && organization.verificationStatus === "VERIFIED"
+  );
   const jobs = data?.jobs ?? [];
 
   const filtered = useMemo(() => {
