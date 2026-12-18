@@ -2073,7 +2073,8 @@ async function executeAgreementPayout(
           state,
           "Live PayPal payout held",
           `Payout for ${agr.jobTitle} is held: configure PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Secrets to enable automatic payouts.`,
-          "PAYMENT"
+          "PAYMENT",
+          [agr.freelancerId]
         );
         return false;
       }
@@ -2099,7 +2100,8 @@ async function executeAgreementPayout(
           !isPayoneerConfigured()
             ? `Payout for ${agr.jobTitle} is held: configure Payoneer credentials in Secrets to enable automatic payouts.`
             : `Payout for ${agr.jobTitle} is held until freelancer completes Payoneer onboarding.`,
-          "PAYMENT"
+          "PAYMENT",
+          [agr.freelancerId]
         );
         return false;
       }
@@ -3233,7 +3235,8 @@ async function startServer() {
       state,
       "Account password updated",
       "Your ZENTRIX account credentials were updated successfully.",
-      "SYSTEM"
+      "SYSTEM",
+      [targetUser.id]
     );
     saveStore(state);
     const newToken = issueSessionToken(targetUser, nextTv);
@@ -3253,7 +3256,8 @@ async function startServer() {
       state,
       "Email verified",
       `${caller.email} is verified for contracts and payouts.`,
-      "SYSTEM"
+      "SYSTEM",
+      [caller.id]
     );
     saveStore(state);
     res.json({ ok: true, user: caller });
@@ -3383,7 +3387,7 @@ async function startServer() {
     });
     saveStore(state);
     res.json({
-      notifications: sanitizeNotificationsForViewer(state.notifications, user.role),
+      notifications: sanitizeNotificationsForViewer(state.notifications, user),
     });
   });
 
@@ -4498,7 +4502,7 @@ async function startServer() {
       `Dispute ${decision.replaceAll("_", " ").toLowerCase()}`,
       `Admin resolved dispute on ${disp.jobTitle}.`,
       "DISPUTE",
-      getAgreementNotificationRecipients(state, agr ?? { freelancerId: "", clientUserId: undefined, organizationId: undefined } as ProjectAgreement)
+      agr ? getAgreementNotificationRecipients(state, agr) : []
     );
     saveStore(state);
     res.json({ dispute: disp, agreement: agr });
