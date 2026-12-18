@@ -6092,7 +6092,7 @@ async function startServer() {
         return;
       }
       for (const criterion of hack.judgingCriteria) {
-        const rawValue = Object.prototype.hasOwnProperty.call(entryScores, criterion.id)
+        const rawValue: unknown = Object.prototype.hasOwnProperty.call(entryScores, criterion.id)
           ? entryScores[criterion.id]
           : undefined;
         const raw =
