@@ -431,6 +431,16 @@ function isAgreementClientOwner(
   return Boolean(item.clientUserId && item.clientUserId === user.id);
 }
 
+function isJobPubliclyVisible(state: StoreState, job: JobListing): boolean {
+  if (job.status !== "PUBLISHED") return false;
+  if (job.ownerType === "INDIVIDUAL_CLIENT") return true;
+  const organization = state.companies.find((company) => company.id === job.organizationId);
+  return Boolean(
+    organization?.verified &&
+      organization.verificationStatus === "VERIFIED"
+  );
+}
+
 function isSafeHttpUrl(raw?: string | null): boolean {
   if (!raw || typeof raw !== "string") return false;
   const trimmed = raw.trim();
@@ -1628,8 +1638,12 @@ function loadStore(): StoreState {
           u.avatarUrl = avatarDefaults[u.id];
         }
       });
-      if (parsed.platformSettings && !parsed.platformSettings.payoneerMode) {
-        parsed.platformSettings.payoneerMode = "SANDBOX";
+      if (parsed.platformSettings) {
+        if (!parsed.platformSettings.payoneerMode) {
+          parsed.platformSettings.payoneerMode = "SANDBOX";
+        }
+        // ZENTRIX's marketplace commission is a fixed 40% of gross project value.
+        parsed.platformSettings.platformCommissionRate = 40;
       }
 
       // Backfill hackathon escrow, 40% commission, judging criteria & entries on existing stores
@@ -2438,7 +2452,7 @@ function sanitizeStateForViewer(
   );
 
   if (!viewer) {
-    const publicJobs = state.jobs.filter((job) => job.status === "PUBLISHED");
+    const publicJobs = state.jobs.filter((job) => isJobPubliclyVisible(state, job));
     return {
       users: [],
       currentUserId: "",
@@ -2493,7 +2507,7 @@ function sanitizeStateForViewer(
   // Hiring users can see their own drafts and all published opportunities.
   // Freelancers only receive published opportunities in their bootstrap data.
   const visibleJobs = state.jobs.filter(
-    (job) => job.status === "PUBLISHED" || isAgreementClientOwner(viewer, job)
+    (job) => isJobPubliclyVisible(state, job) || isAgreementClientOwner(viewer, job)
   );
 
   const visibleApplications = state.applications.filter(
@@ -3310,7 +3324,7 @@ async function startServer() {
     const arrangement = String(req.query.arrangement ?? "").trim();
 
     const filtered = state.jobs.filter((job) => {
-      if (job.status !== "PUBLISHED") return false;
+      if (!isJobPubliclyVisible(state, job)) return false;
       if (employmentType && job.employmentType !== employmentType) return false;
       if (arrangement && job.workArrangement !== arrangement) return false;
       if (q) {
@@ -4511,11 +4525,13 @@ async function startServer() {
     }
     if (body.platformCommissionRate !== undefined) {
       const rate = Number(body.platformCommissionRate);
-      if (!Number.isFinite(rate) || rate < 5 || rate > 50) {
-        res.status(400).json({ message: "Commission rate must be between 5% and 50%." });
+      if (rate !== 40) {
+        res.status(400).json({
+          message: "The ZENTRIX platform commission is fixed at 40%; freelancer earnings are 60%.",
+        });
         return;
       }
-      state.platformSettings.platformCommissionRate = Math.round(rate);
+      state.platformSettings.platformCommissionRate = 40;
     }
     if (body.automaticPayoutsEnabled !== undefined) {
       state.platformSettings.automaticPayoutsEnabled = Boolean(
