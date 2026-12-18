@@ -3592,10 +3592,27 @@ async function startServer() {
       "INTERVIEW",
       "ACCEPTED",
       "REJECTED",
-      "WITHDRAWN",
     ];
     if (!allowedStatuses.includes(status)) {
       res.status(400).json({ message: "Invalid application status." });
+      return;
+    }
+    const allowedTransitions: Record<ApplicationStatus, ApplicationStatus[]> = {
+      PENDING: ["UNDER_REVIEW", "SHORTLISTED", "INTERVIEW", "ACCEPTED", "REJECTED"],
+      UNDER_REVIEW: ["SHORTLISTED", "INTERVIEW", "ACCEPTED", "REJECTED"],
+      SHORTLISTED: ["INTERVIEW", "ACCEPTED", "REJECTED"],
+      INTERVIEW: ["ACCEPTED", "REJECTED"],
+      ACCEPTED: [],
+      REJECTED: [],
+      WITHDRAWN: [],
+    };
+    if (
+      status !== appItem.status &&
+      !allowedTransitions[appItem.status]?.includes(status)
+    ) {
+      res.status(409).json({
+        message: `A proposal cannot move from ${appItem.status} to ${status}.`,
+      });
       return;
     }
     if (status === "ACCEPTED") {
@@ -4148,15 +4165,18 @@ async function startServer() {
       res.status(400).json({ message: "Delivery summary is required." });
       return;
     }
-    if (artifactUrl?.trim() && !isSafeHttpUrl(artifactUrl)) {
-      res.status(400).json({ message: "Artifact URL must be a valid public http/https link." });
+    const cleanArtifactUrl = typeof artifactUrl === "string" ? artifactUrl.trim() : "";
+    if (!cleanArtifactUrl || !isSafeHttpUrl(cleanArtifactUrl)) {
+      res.status(400).json({
+        message: "A valid public http/https deliverable URL is required.",
+      });
       return;
     }
     const submission = {
       id: `sub_${crypto.randomBytes(4).toString("hex")}`,
       version: agr.submissions.length + 1,
       message: cleanMsg,
-      artifactUrl: artifactUrl?.trim() || "https://github.com/vellian-arch/zentrix",
+      artifactUrl: cleanArtifactUrl,
       status: "SUBMITTED" as const,
       reviewNotes: null,
       submittedBy: agr.freelancerName,
@@ -5421,15 +5441,21 @@ async function startServer() {
 
   app.post("/api/hackathons/:hackathonId/register", (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state);
+    const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
     if (!hack) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
-    if (hack.status === "COMPLETED" || hack.judgedAt !== null) {
-      res.status(400).json({ message: "Registration is closed for completed or judged hackathons." });
+    const registrationDeadline = new Date(`${hack.endDate}T23:59:59.999Z`).getTime();
+    if (
+      hack.status === "COMPLETED" ||
+      hack.judgedAt != null ||
+      !Number.isFinite(registrationDeadline) ||
+      Date.now() > registrationDeadline
+    ) {
+      res.status(400).json({ message: "Registration is closed for completed, judged, or expired hackathons." });
       return;
     }
     const { teamName, trackChoice } = req.body as {
@@ -5456,15 +5482,21 @@ async function startServer() {
 
   app.post("/api/hackathons/:hackathonId/submit", (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state);
+    const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
     if (!hack) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
-    if (hack.status === "COMPLETED" || hack.judgedAt !== null) {
-      res.status(400).json({ message: "Submissions are closed for completed or judged hackathons." });
+    const submissionDeadline = new Date(`${hack.endDate}T23:59:59.999Z`).getTime();
+    if (
+      hack.status === "COMPLETED" ||
+      hack.judgedAt != null ||
+      !Number.isFinite(submissionDeadline) ||
+      Date.now() > submissionDeadline
+    ) {
+      res.status(400).json({ message: "Submissions are closed for completed, judged, or expired hackathons." });
       return;
     }
     const { repoUrl } = req.body as { repoUrl?: string };
@@ -5563,6 +5595,29 @@ async function startServer() {
       return;
     }
 
+    for (const entry of hack.entries) {
+      const entryScores = Object.prototype.hasOwnProperty.call(scores, entry.id)
+        ? scores[entry.id]
+        : undefined;
+      if (!entryScores || typeof entryScores !== "object" || Array.isArray(entryScores)) {
+        res.status(400).json({
+          message: `Scores are required for every submission (missing ${entry.teamName}).`,
+        });
+        return;
+      }
+      for (const criterion of hack.judgingCriteria) {
+        const raw = Object.prototype.hasOwnProperty.call(entryScores, criterion.id)
+          ? Number(entryScores[criterion.id])
+          : Number.NaN;
+        if (!Number.isFinite(raw) || raw < 0 || raw > 100) {
+          res.status(400).json({
+            message: `Provide a score from 0 to 100 for ${entry.teamName}: ${criterion.label}.`,
+          });
+          return;
+        }
+      }
+    }
+
     // Score each entry using weighted judging criteria (0-100 scale)
     hack.entries.forEach((entry) => {
       const entryScores = Object.prototype.hasOwnProperty.call(scores, entry.id)
@@ -5579,9 +5634,7 @@ async function startServer() {
             ? entryScores[crit.id]
             : undefined;
         const rawVal = Number(rawScore);
-        const clamped = Number.isFinite(rawVal)
-          ? Math.min(100, Math.max(0, Math.round(rawVal)))
-          : 75;
+        const clamped = Math.min(100, Math.max(0, Math.round(rawVal)));
         normalizedMap[crit.id] = clamped;
         weightedSum += (clamped * crit.weightPercentage) / 100;
       });
