@@ -515,7 +515,7 @@ function createSeedState(): StoreState {
           rating: 5.0,
           projectTitle: "Edge Collector Telemetry Agent",
           comment:
-            "Specs were unambiguous from day one. Kickoff 40% cleared immediately and final approval took less than 24 hours.",
+            "Specs were unambiguous from day one. Kickoff funding cleared immediately and final approval took less than 24 hours.",
           createdAt: "2026-10-18T10:00:00Z",
         },
       ],
@@ -2278,6 +2278,7 @@ function sanitizeAgreementForViewer(
         ...installment,
         amount: 0,
         percentage: 0,
+        processingFee: 0,
       })),
     };
   }
@@ -2325,12 +2326,25 @@ function sanitizeNotificationsForViewer(
   viewerRole: UserRole
 ): StoreState["notifications"] {
   if (viewerRole === "ADMIN") return notifications;
-  return notifications.filter(
-    (n) =>
-      !/commission|retained|40%\s*fee|60%\s*net|admin security|held payout retried|password reset requested/i.test(
-        `${n.title} ${n.body}`
-      )
-  );
+  return notifications
+    .filter(
+      (n) =>
+        !/commission|retained|40%\s*fee|60%\s*net|admin security|held payout retried|password reset requested/i.test(
+          `${n.title} ${n.body}`
+        )
+    )
+    .map((n) =>
+      n.category === "PAYMENT"
+        ? {
+            ...n,
+            title: n.title.replace(/\$\s?[\d,]+(?:\.\d{2})?/g, "Payment"),
+            body: n.body.replace(
+              /(?:\$\s?[\d,]+(?:\.\d{2})?|\b(?:USD|KES|EUR|GBP)\s?[\d,]+(?:\.\d{2})?)/gi,
+              "the payment amount"
+            ),
+          }
+        : n
+    );
 }
 
 function sanitizeStateForViewer(
@@ -3645,7 +3659,7 @@ async function startServer() {
           const checkout = await createPayoneerCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
             description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
             referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
             returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
