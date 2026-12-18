@@ -4193,43 +4193,11 @@ async function startServer() {
           receivedAt: now,
         });
       } else if (decision === "RESOLVED_RELEASE") {
+        // Resolving a dispute does not replace the hiring party's explicit
+        // approval of the latest project submission. Keep escrow held unless
+        // the normal payout gate independently confirms that approval.
         agr.status = "ACTIVE";
-        agr.deliveryStatus = "APPROVED";
-        const dispatchedFull = await executeAgreementPayout(state, agr);
-        if (!dispatchedFull) {
-          const payoutDest = state.payoutAccounts.find(
-            (p) => p.userId === agr.freelancerId && p.payoutsEnabled
-          );
-          let releasedInstallmentSum = 0;
-          agr.installments.forEach((i) => {
-            if (i.paidAt && i.status !== "RELEASED") {
-              i.status = "RELEASED";
-              i.releasedAt = now;
-              releasedInstallmentSum += i.amount;
-            }
-          });
-          if (releasedInstallmentSum > 0) {
-            const partialFreelancerNet = Math.max(
-              0,
-              Math.round((releasedInstallmentSum * agr.freelancerPercentage) / 100) -
-                agr.reconciledFeeTotal
-            );
-            state.webhookEvents.unshift({
-              id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-              provider: payoutDest?.provider ?? "STRIPE",
-              eventType:
-                payoutDest?.provider === "PAYPAL"
-                  ? "PAYMENT.PAYOUTS-ITEM.SUCCEEDED"
-                  : "transfer.created",
-              agreementId: agr.id,
-              referenceId: `po_disp_${crypto.randomBytes(3).toString("hex")}`,
-              amount: partialFreelancerNet,
-              currency: agr.currency,
-              status: "PROCESSED",
-              receivedAt: now,
-            });
-          }
-        }
+        await executeAgreementPayout(state, agr);
       } else {
         agr.status = "ACTIVE";
       }
