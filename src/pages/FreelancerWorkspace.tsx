@@ -93,7 +93,8 @@ export default function FreelancerWorkspace() {
       setGithubHandle(profile.githubHandle ?? "");
       setWebsiteUrl(profile.websiteUrl ?? "");
     }
-  }, [profile]);
+    setAvatarUrl(currentUser?.avatarUrl ?? "");
+  }, [profile, currentUser?.avatarUrl]);
 
   useEffect(() => {
     if (currentUser?.email) {
