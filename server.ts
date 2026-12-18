@@ -583,7 +583,7 @@ function createSeedState(): StoreState {
       lastName: "Vance",
       email: "elena.vance@zentrix.dev",
       role: "FREELANCER",
-      emailVerified: true,
+      emailVerified: false,
       status: "ACTIVE",
       avatarUrl: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
     },
@@ -3258,10 +3258,16 @@ async function startServer() {
     res.json({ user, token });
   });
 
-  app.post("/api/auth/forgot-password", rateLimitAuth, (req, res) => {
+  app.post("/api/auth/forgot-password", rateLimitAuth, async (req, res) => {
     const emailRaw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
     if (!emailRaw || !isValidEmail(emailRaw)) {
       res.status(400).json({ message: "Valid email address is required." });
+      return;
+    }
+    if (!isTransactionalEmailConfigured()) {
+      res.status(503).json({
+        message: "Password reset email is temporarily unavailable. Transactional email must be configured by ZENTRIX Operations.",
+      });
       return;
     }
     const state = loadStore();
@@ -3271,20 +3277,39 @@ async function startServer() {
     if (user) {
       const secrets = loadAuthSecrets();
       const now = Date.now();
-      for (const [k, rec] of Object.entries(secrets.passwordResetTokens)) {
-        if (rec.expiresAt <= now) delete secrets.passwordResetTokens[k];
+      for (const [key, record] of Object.entries(secrets.passwordResetTokens)) {
+        if (record.expiresAt <= now || record.userId === user.id) {
+          delete secrets.passwordResetTokens[key];
+        }
       }
-      const rawToken = crypto.randomBytes(24).toString("hex");
+      const rawToken = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
       secrets.passwordResetTokens[tokenHash] = {
         userId: user.id,
         expiresAt: now + 15 * 60_000,
       };
       saveAuthSecrets(secrets);
+      const resetUrl = new URL("/reset-password", resolveAppBaseUrl(req));
+      resetUrl.searchParams.set("token", rawToken);
+      try {
+        await sendTransactionalEmail({
+          to: user.email,
+          subject: "Reset your ZENTRIX password",
+          text: `Hello ${user.firstName},\n\nUse this secure link to reset your ZENTRIX password. It expires in 15 minutes:\n${resetUrl.toString()}\n\nIf you did not request this, you can ignore this email.`,
+          html: `<p>Hello ${escapeEmailHtml(user.firstName)},</p><p>Use the secure link below to reset your ZENTRIX password. It expires in 15 minutes.</p><p><a href="${escapeEmailHtml(resetUrl.toString())}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+        });
+      } catch (error) {
+        delete secrets.passwordResetTokens[tokenHash];
+        saveAuthSecrets(secrets);
+        res.status(502).json({
+          message: error instanceof Error ? error.message : "Could not send the password reset email.",
+        });
+        return;
+      }
     }
     res.json({
       ok: true,
-      message: "If an eligible account exists for that email, a reset request has been processed.",
+      message: "If an eligible account exists for that email, a password reset link has been sent.",
     });
   });
 
@@ -3353,26 +3378,94 @@ async function startServer() {
     res.json({ ok: true, token: newToken });
   });
 
-  app.post("/api/auth/verify-email", (req, res) => {
+  app.post("/api/auth/verify-email", rateLimitAuth, async (req, res) => {
     const state = loadStore();
-    const caller = resolveAuthenticatedUser(req, state);
-    if (!caller) {
-      res.status(401).json({ message: "Authentication required." });
+    const secrets = loadAuthSecrets();
+    const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+
+    if (rawToken) {
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const record = secrets.emailVerificationTokens[tokenHash];
+      if (!record || record.expiresAt <= Date.now()) {
+        res.status(401).json({ message: "Invalid or expired email verification link." });
+        return;
+      }
+      const targetUser = state.users.find(
+        (user) => user.id === record.userId && user.role !== "ADMIN" && user.status !== "SUSPENDED"
+      );
+      if (!targetUser) {
+        res.status(401).json({ message: "This account can no longer be verified." });
+        return;
+      }
+      delete secrets.emailVerificationTokens[tokenHash];
+      targetUser.emailVerified = true;
+      saveAuthSecrets(secrets);
+      addNotification(
+        state,
+        "Email verified",
+        `${targetUser.email} is verified for contracts and marketplace features.`,
+        "SYSTEM",
+        [targetUser.id]
+      );
+      saveStore(state);
+      const sessionToken = issueSessionToken(
+        targetUser,
+        secrets.tokenVersions[targetUser.id] ?? 1
+      );
+      setSessionCookie(req, res, sessionToken);
+      res.json({ ok: true, user: targetUser, token: sessionToken });
       return;
     }
-    caller.emailVerified = true;
-    addNotification(
-      state,
-      "Email verified",
-      `${caller.email} is verified for contracts and payouts.`,
-      "SYSTEM",
-      [caller.id]
-    );
-    saveStore(state);
-    res.json({ ok: true, user: caller });
+
+    const caller = resolveAuthenticatedUser(req, state);
+    if (!caller) {
+      res.status(401).json({ message: "Sign in or use the verification link sent to your email." });
+      return;
+    }
+    if (caller.emailVerified) {
+      res.json({ ok: true, user: caller, verificationEmailSent: false });
+      return;
+    }
+    if (!isTransactionalEmailConfigured()) {
+      res.status(503).json({
+        message: "Email verification is not configured yet. Please contact ZENTRIX support.",
+      });
+      return;
+    }
+
+    for (const [key, record] of Object.entries(secrets.emailVerificationTokens)) {
+      if (record.expiresAt <= Date.now() || record.userId === caller.id) {
+        delete secrets.emailVerificationTokens[key];
+      }
+    }
+    const newRawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(newRawToken).digest("hex");
+    secrets.emailVerificationTokens[tokenHash] = {
+      userId: caller.id,
+      expiresAt: Date.now() + 30 * 60_000,
+    };
+    saveAuthSecrets(secrets);
+    const verificationUrl = new URL("/verify-email", resolveAppBaseUrl(req));
+    verificationUrl.searchParams.set("token", newRawToken);
+    try {
+      await sendTransactionalEmail({
+        to: caller.email,
+        subject: "Verify your ZENTRIX email address",
+        text: `Hello ${caller.firstName},\n\nVerify your ZENTRIX email address using this link. It expires in 30 minutes:\n${verificationUrl.toString()}\n\nIf you did not create this account, you can ignore this email.`,
+        html: `<p>Hello ${escapeEmailHtml(caller.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}">Verify email address</a></p><p>If you did not create this account, you can ignore this email.</p>`,
+      });
+    } catch (error) {
+      delete secrets.emailVerificationTokens[tokenHash];
+      saveAuthSecrets(secrets);
+      res.status(502).json({
+        message: error instanceof Error ? error.message : "Could not send the verification email.",
+      });
+      return;
+    }
+    res.json({ ok: true, verificationEmailSent: true });
   });
 
-  app.post("/api/auth/register", rateLimitAuth, (req, res) => {
+  app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
     const { firstName, lastName, email, role, organizationName, password } = req.body as {
       firstName?: string;
       lastName?: string;
@@ -3473,12 +3566,41 @@ async function startServer() {
     const secrets = loadAuthSecrets();
     secrets.userPasswordHashes[newUser.id] = hashSecret(password);
     secrets.tokenVersions[newUser.id] = 1;
+    const verificationToken = crypto.randomBytes(32).toString("hex");
+    const verificationTokenHash = crypto
+      .createHash("sha256")
+      .update(verificationToken)
+      .digest("hex");
+    secrets.emailVerificationTokens[verificationTokenHash] = {
+      userId: newUser.id,
+      expiresAt: Date.now() + 30 * 60_000,
+    };
     saveAuthSecrets(secrets);
-
     saveStore(state);
+
+    let verificationEmailSent = false;
+    if (isTransactionalEmailConfigured()) {
+      const verificationUrl = new URL("/verify-email", resolveAppBaseUrl(req));
+      verificationUrl.searchParams.set("token", verificationToken);
+      try {
+        await sendTransactionalEmail({
+          to: newUser.email,
+          subject: "Verify your ZENTRIX email address",
+          text: `Hello ${newUser.firstName},\n\nVerify your ZENTRIX email address using this link. It expires in 30 minutes:\n${verificationUrl.toString()}\n\nIf you did not create this account, you can ignore this email.`,
+          html: `<p>Hello ${escapeEmailHtml(newUser.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}">Verify email address</a></p><p>If you did not create this account, you can ignore this email.</p>`,
+        });
+        verificationEmailSent = true;
+      } catch (error) {
+        console.error(
+          "ZENTRIX verification email could not be sent:",
+          error instanceof Error ? error.message : "Unknown email provider error"
+        );
+      }
+    }
+
     const token = issueSessionToken(newUser, 1);
     setSessionCookie(req, res, token);
-    res.status(201).json({ user: newUser, token });
+    res.status(201).json({ user: newUser, token, verificationEmailSent });
   });
 
   // Notifications
