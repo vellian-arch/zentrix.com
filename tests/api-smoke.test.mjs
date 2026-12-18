@@ -41,6 +41,7 @@ const server = spawn(
       NODE_ENV: "production",
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
+      ZENTRIX_ADMIN_PASSCODE: "", // Keep production admin credentials out of the isolated smoke-test server.
       RESEND_API_KEY: "test_resend_key",
       EMAIL_FROM: "ZENTRIX Test <no-reply@zentrix.test>",
       RESEND_API_BASE_URL: `http://127.0.0.1:${emailPort}/emails`,
