@@ -5,7 +5,7 @@ import SafeImage from "../components/SafeImage";
 import CheckoutModal from "../components/CheckoutModal";
 import DisputeModal from "../components/DisputeModal";
 import { useMarketplace } from "../context/MarketplaceContext";
-import type { ProjectAgreement } from "../shared/types";
+import type { ApplicationStatus, ProjectAgreement } from "../shared/types";
 
 export default function IndividualClientWorkspace() {
   const {
@@ -441,34 +441,70 @@ export default function IndividualClientWorkspace() {
                     <h2 className="mt-1 font-display text-lg font-bold text-[#1C2459]">
                       {app.freelancerName}
                     </h2>
+                    <p className="mt-1 text-xs text-[#59617F]">{app.freelancerHeadline}</p>
                   </div>
                   <div className="text-right">
                     <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
                       ${app.proposedRate.toLocaleString()} {app.currency}
                     </p>
-                    <p className="text-xs text-[#59617F]">Project price · {app.status}</p>
+                    <p className="text-xs text-[#59617F]">Project price</p>
+                    <p className="text-xs text-[#59617F] tabular-nums">
+                      {app.estimatedDays} days · Status: {app.status}
+                    </p>
                   </div>
                 </div>
-                <p className="mt-2 text-sm text-[#59617F]">{app.coverNote}</p>
-                {app.status !== "ACCEPTED" && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setError("");
-                      try {
-                        await updateApplicationStatus(app.id, "ACCEPTED");
-                        setNotice("Proposal accepted.");
-                        setTab("projects");
-                      } catch (err) {
-                        setError(
-                          err instanceof Error ? err.message : "Could not accept proposal"
-                        );
-                      }
-                    }}
-                    className="mt-4 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-semibold text-white"
-                  >
-                    Accept Proposal
-                  </button>
+                <p className="mt-3 text-sm leading-6 text-[#59617F]">{app.coverNote}</p>
+                {app.status !== "ACCEPTED" && app.status !== "REJECTED" && app.status !== "WITHDRAWN" && (
+                  <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#DCE5F5] pt-4">
+                    {(
+                      [
+                        ["SHORTLISTED", "Shortlist"],
+                        ["INTERVIEW", "Interview"],
+                        ["ACCEPTED", "Accept & Create Agreement"],
+                        ["REJECTED", "Reject"],
+                      ] as [ApplicationStatus, string][]
+                    ).map(([nextStatus, label]) => (
+                      <button
+                        key={nextStatus}
+                        type="button"
+                        disabled={app.status === nextStatus}
+                        onClick={() => {
+                          setError("");
+                          void updateApplicationStatus(app.id, nextStatus)
+                            .then(() => {
+                              if (nextStatus === "ACCEPTED") {
+                                setNotice("Proposal accepted and project agreement initialized.");
+                                setTab("projects");
+                              } else if (nextStatus === "REJECTED") {
+                                setNotice("Proposal declined.");
+                              } else {
+                                setNotice(
+                                  nextStatus === "SHORTLISTED"
+                                    ? "Freelancer added to your shortlist."
+                                    : "Proposal moved to interview."
+                                );
+                              }
+                            })
+                            .catch((err) =>
+                              setError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not update proposal status"
+                              )
+                            );
+                        }}
+                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          nextStatus === "ACCEPTED"
+                            ? "bg-[#1C2459] text-white disabled:opacity-45"
+                            : nextStatus === "REJECTED"
+                              ? "border border-red-200 bg-white text-red-700 hover:border-red-400 disabled:opacity-45"
+                              : "border border-[#DCE5F5] bg-white text-[#1C2459] hover:border-[#6757C8] disabled:opacity-45"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             ))
