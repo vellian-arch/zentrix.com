@@ -441,6 +441,15 @@ function isJobPubliclyVisible(state: StoreState, job: JobListing): boolean {
   );
 }
 
+function sanitizeJobForViewer(
+  job: JobListing,
+  viewer: UserAccount | null
+): JobListing {
+  if (viewer && isAgreementClientOwner(viewer, job)) return job;
+  const { clientUserId: _omitClientUserId, ...publicJob } = job;
+  return publicJob;
+}
+
 function isSafeHttpUrl(raw?: string | null): boolean {
   if (!raw || typeof raw !== "string") return false;
   const trimmed = raw.trim();
@@ -2323,10 +2332,11 @@ function sanitizeApplicationForViewer(
   commissionPercentage: number
 ): JobApplication {
   if (viewerRole === "ADMIN") return application;
-  const { freelancerPayoutQuote, ...publicApplication } = application;
+  const { freelancerPayoutQuote, freelancerEmail, ...publicApplication } = application;
   if (viewerRole === "FREELANCER") {
     return {
       ...publicApplication,
+      freelancerEmail,
       proposedRate: freelancerPayoutQuote !== undefined
         ? freelancerPayoutQuote
         : Math.round(application.proposedRate * ((100 - commissionPercentage) / 100)),
@@ -2334,6 +2344,7 @@ function sanitizeApplicationForViewer(
   }
   return {
     ...publicApplication,
+    freelancerEmail: "",
     proposedRate: freelancerPayoutQuote !== undefined
       ? calculateClientProjectPrice(freelancerPayoutQuote, commissionPercentage)
       : application.proposedRate,
@@ -2377,6 +2388,7 @@ function sanitizeAgreementForViewer(
     freelancerGrossAmount: 0,
     reconciledFeeTotal: 0,
     freelancerNetPayout: 0,
+    payoutDestinationLabel: null,
   };
 }
 
@@ -2395,16 +2407,29 @@ function sanitizeHackathonForViewer(
       registeredByCurrentUser: userReg,
     };
   }
+  const {
+    sponsorTransactionRef: _omitSponsorTransactionRef,
+    reconciledProcessingFee: _omitProcessingFee,
+    ...safePublicHack
+  } = publicHack;
   return {
-    ...publicHack,
+    ...safePublicHack,
     registeredByCurrentUser: userReg,
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
     netWinnerPool: hack.prizePool,
-    entries: hack.entries.map((entry) => ({
-      ...entry,
-      grossPrizeShare: entry.netWinnerPayout,
-    })),
+    entries: hack.entries.map((entry) => {
+      const {
+        participantUserId: _omitParticipantUserId,
+        payoutReference: _omitPayoutReference,
+        payoutDestinationLabel: _omitPayoutDestination,
+        ...safeEntry
+      } = entry;
+      return {
+        ...safeEntry,
+        grossPrizeShare: entry.netWinnerPayout,
+      };
+    }),
   };
 }
 
@@ -2468,7 +2493,7 @@ function sanitizeStateForViewer(
       },
       publicPortfolio,
       companies: state.companies,
-      jobs: publicJobs,
+      jobs: publicJobs.map((job) => sanitizeJobForViewer(job, null)),
       bookmarks: [],
       applications: [],
       agreements: [],
@@ -2565,7 +2590,7 @@ function sanitizeStateForViewer(
       ...state.platformSettings,
       platformCommissionRate: 0,
     },
-    jobs: visibleJobs,
+    jobs: visibleJobs.map((job) => sanitizeJobForViewer(job, viewer)),
     applications: visibleApplications.map((application) =>
       sanitizeApplicationForViewer(
         application,
@@ -3345,7 +3370,7 @@ async function startServer() {
       }
       return true;
     });
-    res.json({ data: filtered });
+    res.json({ data: filtered.map((job) => sanitizeJobForViewer(job, null)) });
   });
 
   app.post("/api/jobs", (req, res) => {
