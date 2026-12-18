@@ -2504,7 +2504,6 @@ function sanitizeStateForViewer(
     currentUserId: viewer.id,
     freelancerProfile: viewerFreelancerProfile,
     publicPortfolio,
-    publicFreelancerProfiles,
     bookmarks: [...(state.bookmarksByUser?.[viewer.id] ?? [])],
     publicEscrowVolume,
     gatewayStatus,
