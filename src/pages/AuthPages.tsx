@@ -737,6 +737,7 @@ export function VerifyEmailPage() {
   const emailDeliveryUnavailable = searchParams.get("delivery") === "unavailable";
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
   const [error, setError] = useState("");
   const activeUser = data?.authenticated ? data.currentUser : null;
   const verified = confirmed || Boolean(activeUser?.emailVerified);
@@ -745,8 +746,9 @@ export function VerifyEmailPage() {
     setBusy(true);
     setError("");
     try {
-      await verifyEmail(verificationToken || undefined);
-      setConfirmed(true);
+      const result = await verifyEmail(verificationToken || undefined);
+      setConfirmed(result.verified);
+      setEmailSent(result.emailSent);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not verify email");
     } finally {
@@ -778,11 +780,13 @@ export function VerifyEmailPage() {
               <p className="mt-2 text-sm text-[#59617F]">
                 {verified
                   ? `Your email (${activeUser?.email ?? "address"}) is verified and ready for ZENTRIX features.`
-                  : verificationToken
-                    ? "Confirming the email address associated with this secure verification link."
-                    : emailDeliveryUnavailable
-                    ? "Your account was created, but the verification email could not be sent. Check your email configuration or try resending the link."
-                    : `We need to verify ${activeUser?.email ?? "your email address"} before you can use marketplace features. Check your inbox for the verification link.`}
+                  : emailSent
+                    ? "A fresh verification link has been sent. Check your inbox and follow it within 30 minutes."
+                    : verificationToken
+                      ? "Use the button below to verify the email address associated with this secure link."
+                      : emailDeliveryUnavailable
+                        ? "Your account was created, but the verification email could not be sent. Check your email configuration or try resending the link."
+                        : `We need to verify ${activeUser?.email ?? "your email address"} before you can use marketplace features. Check your inbox for the verification link.`}
               </p>
               {error && <p className="mt-3 text-xs text-[#DC2626]">{error}</p>}
               <div className="mt-5">
