@@ -1,29 +1,54 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { MarketplaceProvider } from "./context/MarketplaceContext";
-import HomePage from "./pages/HomePage";
-import JobsPage from "./pages/JobsPage";
-import JobDetailPage from "./pages/JobDetailPage";
-import CompaniesPage from "./pages/CompaniesPage";
-import RepositoriesPage from "./pages/RepositoriesPage";
-import HackathonsPage from "./pages/HackathonsPage";
-import { AboutPage, PrivacyPage, TermsPage } from "./pages/InfoPages";
-import {
-  ForgotPasswordPage,
-  LoginPage,
-  RegisterPage,
-  ResetPasswordPage,
-  VerifyEmailPage,
-} from "./pages/AuthPages";
-import FreelancerWorkspace from "./pages/FreelancerWorkspace";
-import CompanyWorkspace from "./pages/CompanyWorkspace";
-import IndividualClientWorkspace from "./pages/IndividualClientWorkspace";
-import AdminWorkspace from "./pages/AdminWorkspace";
 import ProtectedRoute from "./components/ProtectedRoute";
+
+const HomePage = lazy(() => import("./pages/HomePage"));
+const JobsPage = lazy(() => import("./pages/JobsPage"));
+const JobDetailPage = lazy(() => import("./pages/JobDetailPage"));
+const CompaniesPage = lazy(() => import("./pages/CompaniesPage"));
+const RepositoriesPage = lazy(() => import("./pages/RepositoriesPage"));
+const HackathonsPage = lazy(() => import("./pages/HackathonsPage"));
+const AboutPage = lazy(() =>
+  import("./pages/InfoPages").then((module) => ({ default: module.AboutPage }))
+);
+const PrivacyPage = lazy(() =>
+  import("./pages/InfoPages").then((module) => ({ default: module.PrivacyPage }))
+);
+const TermsPage = lazy(() =>
+  import("./pages/InfoPages").then((module) => ({ default: module.TermsPage }))
+);
+const LoginPage = lazy(() =>
+  import("./pages/AuthPages").then((module) => ({ default: module.LoginPage }))
+);
+const RegisterPage = lazy(() =>
+  import("./pages/AuthPages").then((module) => ({ default: module.RegisterPage }))
+);
+const ForgotPasswordPage = lazy(() =>
+  import("./pages/AuthPages").then((module) => ({ default: module.ForgotPasswordPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import("./pages/AuthPages").then((module) => ({ default: module.ResetPasswordPage }))
+);
+const VerifyEmailPage = lazy(() =>
+  import("./pages/AuthPages").then((module) => ({ default: module.VerifyEmailPage }))
+);
+const FreelancerWorkspace = lazy(() => import("./pages/FreelancerWorkspace"));
+const CompanyWorkspace = lazy(() => import("./pages/CompanyWorkspace"));
+const IndividualClientWorkspace = lazy(() => import("./pages/IndividualClientWorkspace"));
+const AdminWorkspace = lazy(() => import("./pages/AdminWorkspace"));
 
 export default function App() {
   return (
     <MarketplaceProvider>
       <BrowserRouter>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] text-sm font-medium text-[#59617F]">
+              Loading ZENTRIX...
+            </div>
+          }
+        >
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/jobs" element={<JobsPage />} />
@@ -119,6 +144,7 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </MarketplaceProvider>
   );
