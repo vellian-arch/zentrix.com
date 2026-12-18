@@ -5527,6 +5527,26 @@ async function startServer() {
       return;
     }
     const totalPrize = Math.round(rawPrize);
+    if (format !== undefined && format !== "REMOTE" && format !== "HYBRID") {
+      res.status(400).json({ message: "Hackathon format must be REMOTE or HYBRID." });
+      return;
+    }
+    const rawStartDate = cleanText(startDate, 32) || new Date().toISOString().slice(0, 10);
+    const rawEndDate =
+      cleanText(endDate, 32) ||
+      new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
+    const parsedStartDate = new Date(rawStartDate);
+    const parsedEndDate = new Date(rawEndDate);
+    if (
+      !Number.isFinite(parsedStartDate.getTime()) ||
+      !Number.isFinite(parsedEndDate.getTime()) ||
+      parsedEndDate.getTime() < parsedStartDate.getTime()
+    ) {
+      res.status(400).json({ message: "Provide valid hackathon dates with the end date on or after the start date." });
+      return;
+    }
+    const normalizedStartDate = parsedStartDate.toISOString().slice(0, 10);
+    const normalizedEndDate = parsedEndDate.toISOString().slice(0, 10);
     const commissionPct = 40;
     const commissionAmt = Math.round((totalPrize * commissionPct) / 100);
     const netPool = totalPrize - commissionAmt;
@@ -5596,10 +5616,8 @@ async function startServer() {
       prizePool: totalPrize,
       currency: "USD",
       format: format === "HYBRID" ? "HYBRID" : "REMOTE",
-      startDate: cleanText(startDate, 32) || new Date().toISOString().slice(0, 10),
-      endDate:
-        cleanText(endDate, 32) ||
-        new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
+      startDate: normalizedStartDate,
+      endDate: normalizedEndDate,
       summary: cleanSummary,
       deliverableRequirements:
         cleanedReqs.length > 0
