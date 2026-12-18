@@ -464,6 +464,17 @@ test(
       assert.equal(review.data.agreement.payoutStatus, "NOT_READY");
       assert.ok(review.data.agreement.installments.every((item) => item.paidAt === null));
 
+      const prematureCompanyReview = await api(`/api/companies/${companyOrgId}/reviews`, {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          rating: 5,
+          projectTitle: "Smoke Test Platform Engineer",
+          comment: "This review must wait until the agreement is completed and paid.",
+        },
+      });
+      assert.equal(prematureCompanyReview.response.status, 403);
+
       const freelancerAgreement = await api("/api/marketplace/bootstrap", {
         token: freelancerToken,
       });
