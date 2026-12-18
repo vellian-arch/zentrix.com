@@ -5413,11 +5413,33 @@ async function startServer() {
   // Community: Company Reviews & Repository Starring
   app.post("/api/companies/:companyId/reviews", (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state);
+    const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
     const company = state.companies.find((c) => c.id === req.params.companyId);
     if (!company) {
       res.status(404).json({ message: "Organization not found" });
+      return;
+    }
+    const completedAgreement = state.agreements.find(
+      (agreement) =>
+        agreement.freelancerId === user.id &&
+        agreement.organizationId === company.id &&
+        agreement.status === "COMPLETED" &&
+        agreement.deliveryStatus === "APPROVED" &&
+        agreement.payoutStatus === "DISPATCHED"
+    );
+    if (!completedAgreement) {
+      res.status(403).json({
+        message: "Only freelancers with a completed, approved project can review this organization.",
+      });
+      return;
+    }
+    if (
+      company.reviews.some(
+        (review) => review.agreementId === completedAgreement.id
+      )
+    ) {
+      res.status(409).json({ message: "A review has already been submitted for this engagement." });
       return;
     }
     const { rating, projectTitle, comment } = req.body as {
@@ -5438,12 +5460,11 @@ async function startServer() {
     const review = {
       id: `rev_${crypto.randomBytes(3).toString("hex")}`,
       reviewerName: `${user.firstName} ${user.lastName}`,
-      reviewerRole:
-        user.role === "FREELANCER"
-          ? getFreelancerProfile(state, user.id).headline || "Freelancer"
-          : user.role.replaceAll("_", " "),
+      reviewerRole: getFreelancerProfile(state, user.id).headline || "Freelancer",
+      reviewerUserId: user.id,
+      agreementId: completedAgreement.id,
       rating: Math.round(parsedRating * 10) / 10,
-      projectTitle: cleanText(projectTitle, 140) || "Verified Engagement",
+      projectTitle: cleanText(projectTitle, 140) || completedAgreement.jobTitle,
       comment: cleanComment,
       createdAt: new Date().toISOString(),
     };
