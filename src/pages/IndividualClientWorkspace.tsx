@@ -27,7 +27,15 @@ export default function IndividualClientWorkspace() {
   const [disputeTarget, setDisputeTarget] = useState<ProjectAgreement | null>(null);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
-  const [budget, setBudget] = useState("4000");
+  const [description, setDescription] = useState("");
+  const [minBudget, setMinBudget] = useState("3500");
+  const [maxBudget, setMaxBudget] = useState("5000");
+  const [discipline, setDiscipline] = useState("Software Engineering");
+  const [skillsText, setSkillsText] = useState("TypeScript, React");
+  const [deadlineDays, setDeadlineDays] = useState("21");
+  const [workArrangement, setWorkArrangement] = useState<"REMOTE" | "HYBRID" | "ONSITE">("REMOTE");
+  const [experienceLevel, setExperienceLevel] = useState<"MID" | "SENIOR" | "STAFF">("MID");
+  const [location, setLocation] = useState("Remote");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,16 +78,30 @@ export default function IndividualClientWorkspace() {
     setNotice("");
     setError("");
     try {
+      const minimum = Number(minBudget);
+      const maximum = Number(maxBudget);
+      if (!Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 100 || maximum < minimum) {
+        throw new Error("Enter a valid budget range. The maximum must be at least the minimum.");
+      }
+      const requiredSkills = skillsText.split(",").map((skill) => skill.trim()).filter(Boolean).slice(0, 12);
       await createJob({
         title,
         summary,
-        description: summary,
-        minimumBudget: Number(budget) || 3500,
-        maximumBudget: Number(budget) || 4500,
+        description: description.trim() || summary,
+        discipline,
+        minimumBudget: minimum,
+        maximumBudget: maximum,
         employmentType: "FREELANCE",
+        workArrangement,
+        experienceLevel,
+        location,
+        deadlineDays: Number(deadlineDays),
+        requiredSkills,
+        salaryPeriod: "FIXED_PROJECT",
       });
       setTitle("");
       setSummary("");
+      setDescription("");
       setNotice("Project brief posted to ZENTRIX marketplace.");
       setTab("proposals");
     } catch (err) {
@@ -457,42 +479,169 @@ export default function IndividualClientWorkspace() {
       {tab === "post" && (
         <form
           onSubmit={handlePost}
-          className="max-w-xl space-y-4 rounded-2xl border border-[#DCE5F5] bg-white p-7"
+          className="max-w-3xl space-y-5 rounded-2xl border border-[#DCE5F5] bg-white p-7"
         >
-          <h2 className="font-display text-xl font-bold text-[#1C2459]">
-            Post Individual Client Brief
-          </h2>
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Project title"
-            className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
-          />
-          <textarea
-            rows={4}
-            required
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            placeholder="Describe project scope and desired outcome..."
-            className="w-full rounded-lg border border-[#DCE5F5] p-3 text-sm"
-          />
-          <input
-            type="number"
-            min={100}
-            required
-            value={budget}
-            onChange={(e) => setBudget(e.target.value)}
-            placeholder="Budget (USD)"
-            className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm tabular-nums"
-          />
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#1C2459]">
+              Post an Individual Client Project
+            </h2>
+            <p className="mt-1 text-sm text-[#59617F]">
+              Give freelancers a clear scope, budget range and delivery expectations.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1C2459]">Project Title</label>
+            <input
+              type="text"
+              required
+              maxLength={140}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Build an e-commerce website"
+              className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1C2459]">Short Summary</label>
+            <textarea
+              rows={2}
+              required
+              maxLength={2000}
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="Briefly explain what you need built and the outcome you expect."
+              className="mt-1.5 w-full rounded-lg border border-[#DCE5F5] p-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1C2459]">Detailed Scope & Deliverables</label>
+            <textarea
+              rows={5}
+              maxLength={5000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Describe the features, technical requirements, expected deliverables and how you will judge completion..."
+              className="mt-1.5 w-full rounded-lg border border-[#DCE5F5] p-3 text-sm"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Minimum Budget (USD)</label>
+              <input
+                type="number"
+                min={100}
+                max={1000000}
+                required
+                value={minBudget}
+                onChange={(e) => setMinBudget(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Maximum Budget (USD)</label>
+              <input
+                type="number"
+                min={100}
+                max={1000000}
+                required
+                value={maxBudget}
+                onChange={(e) => setMaxBudget(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Technical Discipline</label>
+              <input
+                type="text"
+                maxLength={80}
+                required
+                value={discipline}
+                onChange={(e) => setDiscipline(e.target.value)}
+                placeholder="e.g. Web Development, AI & Data"
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Required Skills</label>
+              <input
+                type="text"
+                value={skillsText}
+                onChange={(e) => setSkillsText(e.target.value)}
+                placeholder="TypeScript, React, PostgreSQL"
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+              />
+              <p className="mt-1 text-[11px] text-[#59617F]">Separate skills with commas (up to 12).</p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Delivery Deadline (days)</label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                required
+                value={deadlineDays}
+                onChange={(e) => setDeadlineDays(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Work Arrangement</label>
+              <select
+                value={workArrangement}
+                onChange={(e) => setWorkArrangement(e.target.value as "REMOTE" | "HYBRID" | "ONSITE")}
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] bg-white px-3 text-sm"
+              >
+                <option value="REMOTE">Remote</option>
+                <option value="HYBRID">Hybrid</option>
+                <option value="ONSITE">On-site</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2459]">Experience Level</label>
+              <select
+                value={experienceLevel}
+                onChange={(e) => setExperienceLevel(e.target.value as "MID" | "SENIOR" | "STAFF")}
+                className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] bg-white px-3 text-sm"
+              >
+                <option value="MID">Mid-level</option>
+                <option value="SENIOR">Senior</option>
+                <option value="STAFF">Staff / Lead</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1C2459]">Location or Time Zone</label>
+            <input
+              type="text"
+              maxLength={80}
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="Remote, Nairobi, or preferred time zone"
+              className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+            />
+          </div>
+
+          <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/70 p-4 text-xs text-[#59617F]">
+            Your budget is the maximum total project price you are prepared to approve. A freelancer's expected payout proposal must fit within this budget before you can accept it.
+          </div>
+
           <button
             type="submit"
             disabled={busy}
-            className="rounded-lg bg-[#6757C8] px-5 py-2.5 text-sm font-semibold text-white"
+            className="rounded-lg bg-[#6757C8] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
           >
-            Publish Brief
+            {busy ? "Publishing..." : "Publish Project Brief"}
           </button>
         </form>
       )}
