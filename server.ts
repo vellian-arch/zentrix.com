@@ -1744,7 +1744,25 @@ function loadStore(): StoreState {
       if (Array.isArray(parsed.hackathons)) {
         parsed.hackathons = parsed.hackathons.map((hack) => {
           if (hack.sponsorEscrowStatus && Array.isArray(hack.judgingCriteria) && Array.isArray(hack.entries)) {
-            return hack;
+            const commissionPct = Number.isFinite(hack.platformCommissionPercentage)
+              ? hack.platformCommissionPercentage
+              : 40;
+            const commissionAmount = Number.isFinite(hack.platformCommissionAmount)
+              ? hack.platformCommissionAmount
+              : Math.round((hack.prizePool * commissionPct) / 100);
+            return {
+              ...hack,
+              platformCommissionPercentage: commissionPct,
+              platformCommissionAmount: commissionAmount,
+              netWinnerPool:
+                Number.isFinite(hack.netWinnerPool)
+                  ? hack.netWinnerPool
+                  : hack.prizePool - commissionAmount,
+              reconciledProcessingFee: hack.reconciledProcessingFee ?? 0,
+              registrations: hack.registrations ?? {},
+              judgedAt: hack.judgedAt ?? null,
+              winnersPaidAt: hack.winnersPaidAt ?? null,
+            };
           }
           const matchedSeed = seedDefaults.hackathons.find((s) => s.id === hack.id);
           if (matchedSeed) {
