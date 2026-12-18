@@ -5579,6 +5579,11 @@ async function startServer() {
       ];
     }
 
+    const criterionIds = new Set(criteria.map((criterion) => criterion.id));
+    if (criterionIds.size !== criteria.length) {
+      res.status(400).json({ message: "Judging criterion IDs must be unique." });
+      return;
+    }
     const weightSum = criteria.reduce((sum, c) => sum + c.weightPercentage, 0);
     if (weightSum !== 100) {
       res.status(400).json({
