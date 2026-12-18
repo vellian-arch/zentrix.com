@@ -5921,14 +5921,17 @@ async function startServer() {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
+    const submissionStart = new Date(`${hack.startDate}T00:00:00.000Z`).getTime();
     const submissionDeadline = new Date(`${hack.endDate}T23:59:59.999Z`).getTime();
     if (
       hack.status === "COMPLETED" ||
       hack.judgedAt != null ||
+      !Number.isFinite(submissionStart) ||
       !Number.isFinite(submissionDeadline) ||
+      Date.now() < submissionStart ||
       Date.now() > submissionDeadline
     ) {
-      res.status(400).json({ message: "Submissions are closed for completed, judged, or expired hackathons." });
+      res.status(400).json({ message: "Submissions are only accepted during the hackathon period." });
       return;
     }
     const { repoUrl } = req.body as { repoUrl?: string };
