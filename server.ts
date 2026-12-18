@@ -1761,6 +1761,18 @@ function getHackathonNotificationRecipients(
   ];
 }
 
+function getJobOwnerNotificationRecipients(
+  state: StoreState,
+  job: JobListing
+): string[] {
+  return [
+    job.clientUserId,
+    ...state.users
+      .filter((user) => Boolean(job.organizationId && user.organizationId === job.organizationId))
+      .map((user) => user.id),
+  ].filter((id): id is string => Boolean(id));
+}
+
 function createAgreementForApplication(
   state: StoreState,
   appId: string
@@ -3633,6 +3645,13 @@ async function startServer() {
 
     state.applications.unshift(appItem);
     job.applicationsCount += 1;
+    addNotification(
+      state,
+      "New proposal received",
+      `${appItem.freelancerName} submitted a proposal for ${job.title}.`,
+      "AGREEMENT",
+      getJobOwnerNotificationRecipients(state, job)
+    );
     saveStore(state);
     res.status(201).json({
       application: sanitizeApplicationForViewer(
@@ -3709,6 +3728,15 @@ async function startServer() {
 
     appItem.status = status;
     appItem.updatedAt = new Date().toISOString();
+    if (status !== "ACCEPTED" && status !== "PENDING") {
+      addNotification(
+        state,
+        `Proposal ${status.toLowerCase().replaceAll("_", " ")}`,
+        `Your proposal for ${appItem.jobTitle} was updated by ${appItem.ownerName}.`,
+        "AGREEMENT",
+        [appItem.freelancerId]
+      );
+    }
 
     let agreement: ProjectAgreement | null = null;
     if (status === "ACCEPTED") {
