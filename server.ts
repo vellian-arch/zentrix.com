@@ -3078,6 +3078,7 @@ async function startServer() {
     res.json({
       ok: true,
       persistentStorageConfigured: Boolean(configuredDataDir),
+      transactionalEmailConfigured: isTransactionalEmailConfigured(),
     });
   });
 
