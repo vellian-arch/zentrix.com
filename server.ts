@@ -2456,6 +2456,12 @@ function sanitizeStateForViewer(
   );
   const visibleAgreementIds = new Set(visibleAgreements.map((a) => a.id));
 
+  // Hiring users can see their own drafts and all published opportunities.
+  // Freelancers only receive published opportunities in their bootstrap data.
+  const visibleJobs = state.jobs.filter(
+    (job) => job.status === "PUBLISHED" || isAgreementClientOwner(viewer, job)
+  );
+
   const visibleApplications = state.applications.filter(
     (app) => app.freelancerId === viewer.id || isAgreementClientOwner(viewer, app)
   );
