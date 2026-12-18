@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +9,23 @@ import test from "node:test";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tempRoot = await mkdtemp(path.join(tmpdir(), "zentrix-api-smoke-"));
+const sentEmails = [];
+const emailServer = createServer((request, response) => {
+  let rawBody = "";
+  request.setEncoding("utf8");
+  request.on("data", (chunk) => (rawBody += chunk));
+  request.on("end", () => {
+    if (request.method !== "POST" || request.url !== "/emails") {
+      response.writeHead(404).end();
+      return;
+    }
+    sentEmails.push(JSON.parse(rawBody));
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ id: "email_smoke_test" }));
+  });
+});
+await new Promise((resolve) => emailServer.listen(0, "127.0.0.1", resolve));
+const emailPort = emailServer.address().port;
 const port = 32000 + Math.floor(Math.random() * 20000);
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(
@@ -23,6 +41,9 @@ const server = spawn(
       NODE_ENV: "production",
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
+      RESEND_API_KEY: "test_resend_key",
+      EMAIL_FROM: "ZENTRIX Test <no-reply@zentrix.test>",
+      RESEND_API_BASE_URL: `http://127.0.0.1:${emailPort}/emails`,
     },
     stdio: ["ignore", "pipe", "pipe"],
   }
@@ -67,6 +88,16 @@ async function waitForServer() {
   throw new Error(`ZENTRIX server did not become healthy. Output:\n${serverOutput}`);
 }
 
+function emailTokenFor(recipient, subject) {
+  const message = sentEmails.find(
+    (email) => email.subject === subject && email.to?.includes(recipient)
+  );
+  assert.ok(message, `Expected transactional email "${subject}" for ${recipient}`);
+  const match = message.html.match(/token=([a-f0-9]{64})/);
+  assert.ok(match, "Email must contain a 64-character one-time token.");
+  return match[1];
+}
+
 test(
   "public API, role isolation, job applications, profile preview, agreement and delivery workflow",
   { timeout: 30_000 },
@@ -102,8 +133,37 @@ test(
         },
       });
       assert.equal(companyReg.response.status, 201, JSON.stringify(companyReg.data));
-      const companyToken = companyReg.data.token;
+      let companyToken = companyReg.data.token;
       assert.ok(companyToken);
+      assert.equal(companyReg.data.user.emailVerified, false);
+      assert.equal(companyReg.data.verificationEmailSent, true);
+      const blockedBeforeVerification = await api("/api/jobs", {
+        token: companyToken,
+        method: "POST",
+        body: {
+          title: "Blocked Before Verification",
+          summary: "This must not be published before email verification.",
+          minimumBudget: 500,
+          maximumBudget: 1000,
+        },
+      });
+      assert.equal(blockedBeforeVerification.response.status, 403);
+      const companyVerificationToken = emailTokenFor(
+        "company-smoke@example.test",
+        "Verify your ZENTRIX email address"
+      );
+      const companyVerified = await api("/api/auth/verify-email", {
+        method: "POST",
+        body: { token: companyVerificationToken },
+      });
+      assert.equal(companyVerified.response.status, 200, JSON.stringify(companyVerified.data));
+      assert.equal(companyVerified.data.user.emailVerified, true);
+      companyToken = companyVerified.data.token;
+      const reusedVerificationToken = await api("/api/auth/verify-email", {
+        method: "POST",
+        body: { token: companyVerificationToken },
+      });
+      assert.equal(reusedVerificationToken.response.status, 401);
 
       const freelancerReg = await api("/api/auth/register", {
         method: "POST",
@@ -116,8 +176,19 @@ test(
         },
       });
       assert.equal(freelancerReg.response.status, 201, JSON.stringify(freelancerReg.data));
-      const freelancerToken = freelancerReg.data.token;
+      let freelancerToken = freelancerReg.data.token;
       assert.ok(freelancerToken);
+      assert.equal(freelancerReg.data.user.emailVerified, false);
+      const freelancerVerificationToken = emailTokenFor(
+        "freelancer-smoke@example.test",
+        "Verify your ZENTRIX email address"
+      );
+      const freelancerVerified = await api("/api/auth/verify-email", {
+        method: "POST",
+        body: { token: freelancerVerificationToken },
+      });
+      assert.equal(freelancerVerified.response.status, 200);
+      freelancerToken = freelancerVerified.data.token;
 
       const outsiderReg = await api("/api/auth/register", {
         method: "POST",
@@ -130,7 +201,17 @@ test(
         },
       });
       assert.equal(outsiderReg.response.status, 201, JSON.stringify(outsiderReg.data));
-      const outsiderToken = outsiderReg.data.token;
+      let outsiderToken = outsiderReg.data.token;
+      const outsiderVerificationToken = emailTokenFor(
+        "outsider-smoke@example.test",
+        "Verify your ZENTRIX email address"
+      );
+      const outsiderVerified = await api("/api/auth/verify-email", {
+        method: "POST",
+        body: { token: outsiderVerificationToken },
+      });
+      assert.equal(outsiderVerified.response.status, 200);
+      outsiderToken = outsiderVerified.data.token;
 
       const jobResult = await api("/api/jobs", {
         token: companyToken,
@@ -393,6 +474,32 @@ test(
       assert.ok(safeAgreement.installments.every((item) => item.amount === 0));
       assert.notEqual(safeAgreement.payoutStatus, "DISPATCHED");
 
+      const resetRequest = await api("/api/auth/forgot-password", {
+        method: "POST",
+        body: { email: "outsider-smoke@example.test" },
+      });
+      assert.equal(resetRequest.response.status, 200);
+      const resetToken = emailTokenFor(
+        "outsider-smoke@example.test",
+        "Reset your ZENTRIX password"
+      );
+      const passwordReset = await api("/api/auth/reset-password", {
+        method: "POST",
+        body: {
+          password: "SmokeTest-Outsider-Updated-2026!",
+          resetToken,
+        },
+      });
+      assert.equal(passwordReset.response.status, 200);
+      const loginAfterReset = await api("/api/auth/login", {
+        method: "POST",
+        body: {
+          email: "outsider-smoke@example.test",
+          password: "SmokeTest-Outsider-Updated-2026!",
+        },
+      });
+      assert.equal(loginAfterReset.response.status, 200);
+
       const persistedStore = JSON.parse(
         await readFile(path.join(tempRoot, "data", "zentrix-store.json"), "utf8")
       );
@@ -409,6 +516,7 @@ test(
         server.once("exit", resolve);
         setTimeout(resolve, 3000);
       });
+      await new Promise((resolve) => emailServer.close(resolve));
       await rm(tempRoot, { recursive: true, force: true });
     }
   }
