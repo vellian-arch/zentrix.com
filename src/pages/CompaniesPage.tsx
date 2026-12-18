@@ -37,6 +37,24 @@ export default function CompaniesPage() {
 
   const activeCompany: CompanyOrganization | null =
     companies.find((c) => c.id === selectedId) ?? filtered[0] ?? null;
+  const completedCompanyAgreements = activeCompany
+    ? (data?.agreements ?? []).filter(
+        (agreement) =>
+          agreement.organizationId === activeCompany.id &&
+          agreement.status === "COMPLETED" &&
+          agreement.deliveryStatus === "APPROVED" &&
+          agreement.payoutStatus === "DISPATCHED"
+      )
+    : [];
+  const canReviewCompany =
+    data?.currentUser?.role === "FREELANCER" &&
+    completedCompanyAgreements.length > 0;
+  const hasReviewedCompany = Boolean(
+    activeCompany &&
+      completedCompanyAgreements.some((agreement) =>
+        activeCompany.reviews.some((review) => review.agreementId === agreement.id)
+      )
+  );
 
   const activeCompanyJobs = activeCompany
     ? jobs.filter((j) => j.organizationId === activeCompany.id && j.status === "PUBLISHED")
@@ -339,7 +357,7 @@ export default function CompaniesPage() {
                       Sign in to review
                     </Link>
                   </div>
-                ) : (
+                ) : canReviewCompany && !hasReviewedCompany ? (
                   <form onSubmit={handleAddReview} className="mt-4 space-y-2.5 border-t border-[#DCE5F5] pt-4">
                     <p className="text-xs font-semibold text-[#1C2459]">
                       Share a contractor review
@@ -387,6 +405,12 @@ export default function CompaniesPage() {
                       {busy ? "Publishing..." : "Post Review"}
                     </button>
                   </form>
+                ) : (
+                  <p className="mt-4 border-t border-[#DCE5F5] pt-4 text-xs leading-5 text-[#59617F]">
+                    {hasReviewedCompany
+                      ? "You have already reviewed a completed engagement with this organization."
+                      : "Reviews are reserved for freelancers who have completed and received approval for a project with this organization."}
+                  </p>
                 )}
               </div>
             </aside>
