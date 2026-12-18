@@ -294,6 +294,7 @@ export interface NotificationItem {
   read: boolean;
   createdAt: string;
   recipientUserIds?: string[];
+  readByUserIds?: string[];
 }
 
 export interface HackathonJudgingCriterion {
