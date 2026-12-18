@@ -39,18 +39,6 @@ export interface PortfolioItem {
   createdAt: string;
 }
 
-export interface PublicFreelancerPreview {
-  headline: string;
-  bio: string;
-  location: string;
-  availability: "AVAILABLE" | "LIMITED" | "BOOKED";
-  githubHandle: string;
-  websiteUrl: string;
-  identityVerified: boolean;
-  skills: FreelancerSkill[];
-  portfolio: PortfolioItem[];
-}
-
 export interface FreelancerProfile {
   userId: string;
   headline: string;
