@@ -380,20 +380,26 @@ export default function HackathonsPage() {
                     <p className="text-xs font-medium text-[#59617F]">
                       Event concluded · Winners paid automatically after criteria judging
                     </p>
-                  ) : (
+                  ) : !data?.authenticated ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!data?.authenticated) {
-                          navigate("/login?next=/hackathons");
-                          return;
-                        }
-                        setActiveModal(hack);
-                      }}
+                      onClick={() => navigate("/login?next=/hackathons")}
+                      className="rounded-lg bg-[#FF7138] px-4 py-2.5 text-sm font-bold text-[#1C2459] transition-colors hover:bg-[#FF8452]"
+                    >
+                      Sign in to Register
+                    </button>
+                  ) : data.currentUser?.role === "FREELANCER" ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal(hack)}
                       className="rounded-lg bg-[#FF7138] px-4 py-2.5 text-sm font-bold text-[#1C2459] transition-colors hover:bg-[#FF8452]"
                     >
                       Register for Sprint
                     </button>
+                  ) : (
+                    <p className="text-xs text-[#59617F]">
+                      Hackathon participation is available to freelancer accounts.
+                    </p>
                   )}
                 </div>
               </article>
