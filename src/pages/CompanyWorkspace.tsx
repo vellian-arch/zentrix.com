@@ -137,7 +137,7 @@ export default function CompanyWorkspace() {
             {data?.currentUser?.organizationName || "Organization"} Hiring & Checkout
           </h1>
           <p className="mt-1.5 text-sm text-[#59617F]">
-            Manage open briefs, shortlist candidates, approve deliverables, and execute 40%/60% milestone checkouts.
+            Manage open briefs, shortlist candidates, approve deliverables, and manage project funding milestones.
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-[#DCE5F5] bg-[#1C2459]">
@@ -206,7 +206,7 @@ export default function CompanyWorkspace() {
                 No accepted company agreements yet
               </p>
               <p className="mt-1 text-xs text-[#59617F]">
-                Accept a proposal in the Applicants tab to initialize a 40%/60% project agreement.
+                Accept a proposal in the Applicants tab to initialize a project funding agreement.
               </p>
             </div>
           ) : (
@@ -280,7 +280,7 @@ export default function CompanyWorkspace() {
                     <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#59617F]">
-                          Milestone 1 · 40% Kickoff
+                          Kickoff payment
                         </span>
                         <span className="font-mono text-base font-bold tabular-nums text-[#1C2459]">
                           ${agr.upfrontAmount.toLocaleString()}
@@ -302,7 +302,7 @@ export default function CompanyWorkspace() {
                             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C2459] px-4 text-xs font-semibold text-white disabled:opacity-50"
                           >
                             <CreditCard className="h-3.5 w-3.5" />
-                            <span>Open 40% Checkout</span>
+                            <span>Open kickoff checkout</span>
                           </button>
                         </div>
                       )}
@@ -311,7 +311,7 @@ export default function CompanyWorkspace() {
                     <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#59617F]">
-                          Milestone 2 · 60% Completion
+                          Completion payment
                         </span>
                         <span className="font-mono text-base font-bold tabular-nums text-[#1C2459]">
                           ${agr.completionAmount.toLocaleString()}
@@ -337,7 +337,7 @@ export default function CompanyWorkspace() {
                             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#6757C8] px-4 text-xs font-semibold text-white disabled:opacity-45"
                           >
                             <CreditCard className="h-3.5 w-3.5" />
-                            <span>Open 60% Checkout</span>
+                            <span>Open completion checkout</span>
                           </button>
                           {agr.deliveryStatus !== "APPROVED" && (
                             <span className="text-xs text-[#59617F]">
@@ -729,7 +729,7 @@ export default function CompanyWorkspace() {
             );
             if (res.mode !== "LIVE_CHECKOUT") {
               setNotice(
-                `${checkoutTarget.stage === "UPFRONT_40" ? "40% upfront" : "60% completion"} checkout authorized via ${provider}.`
+                `${checkoutTarget.stage === "UPFRONT_40" ? "Kickoff" : "Completion"} checkout authorized via ${provider}.`
               );
             }
             return res;

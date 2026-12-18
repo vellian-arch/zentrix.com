@@ -1817,7 +1817,7 @@ function applyAgreementInstallmentPayment(
 
   addNotification(
     state,
-    `${stage === "UPFRONT_40" ? "40% Upfront" : "60% Completion"} payment received`,
+    `${stage === "UPFRONT_40" ? "Kickoff" : "Completion"} payment received`,
     `${agr.ownerName} funded $${installment.amount.toLocaleString()} via ${provider} (${txRef}).`,
     "PAYMENT"
   );
@@ -2258,11 +2258,37 @@ function sanitizeAgreementForViewer(
   viewerRole: UserRole
 ): ProjectAgreement {
   if (viewerRole === "ADMIN") return agr;
-  return {
+
+  const sanitized: ProjectAgreement = {
     ...agr,
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
-    freelancerPercentage: 100,
+    freelancerPercentage: 0,
+  };
+
+  if (viewerRole === "FREELANCER") {
+    return {
+      ...sanitized,
+      // Freelancers see their contracted payout and funding status, never the
+      // client's gross contract value or the amounts used for client funding.
+      totalAmount: 0,
+      upfrontAmount: 0,
+      completionAmount: 0,
+      installments: sanitized.installments.map((installment) => ({
+        ...installment,
+        amount: 0,
+        percentage: 0,
+      })),
+    };
+  }
+
+  // Hiring parties see their contract and funding schedule, not the
+  // freelancer's payout, processing-fee reconciliation, or platform share.
+  return {
+    ...sanitized,
+    freelancerGrossAmount: 0,
+    reconciledFeeTotal: 0,
+    freelancerNetPayout: 0,
   };
 }
 
@@ -3515,7 +3541,7 @@ async function startServer() {
     }
     if (stage === "COMPLETION_60" && agr.deliveryStatus !== "APPROVED") {
       res.status(400).json({
-        message: "Approve project delivery before releasing the 60% completion payment.",
+        message: "Approve project delivery before initiating the completion payment.",
       });
       return;
     }
@@ -3544,7 +3570,7 @@ async function startServer() {
           const session = await createStripeCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "40% Kickoff" : "60% Completion"})`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
             description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
             successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,

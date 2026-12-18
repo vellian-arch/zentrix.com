@@ -184,8 +184,8 @@ export default function CheckoutModal({
                 : pendingCheckout
                   ? `Complete ${pendingCheckout.provider} Hosted Checkout`
                   : stage === "UPFRONT_40"
-                    ? "Fund 40% Kickoff Milestone"
-                    : "Release 60% Completion Milestone"}
+                    ? "Fund Kickoff Payment"
+                    : "Fund Completion Payment"}
             </h2>
           </div>
           <button
@@ -207,7 +207,7 @@ export default function CheckoutModal({
                 : "border-[#DCE5F5] bg-[#F4F7FF] text-[#59617F]"
             }`}
           >
-            01. Kickoff Escrow (40%)
+            01. Kickoff Funding
           </div>
           <div
             className={`rounded-lg border px-3 py-2 ${
@@ -216,7 +216,7 @@ export default function CheckoutModal({
                 : "border-[#DCE5F5] bg-[#F4F7FF] text-[#59617F]"
             }`}
           >
-            02. Delivery Release (60%)
+            02. Completion Funding
           </div>
         </div>
 

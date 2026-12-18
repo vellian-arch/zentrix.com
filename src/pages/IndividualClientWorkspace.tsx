@@ -177,7 +177,7 @@ export default function IndividualClientWorkspace() {
                 No client agreements yet
               </p>
               <p className="mt-1 text-xs text-[#59617F]">
-                Post a project brief and accept a freelancer proposal to initialize a 40%/60% milestone agreement.
+                Post a project brief and accept a freelancer proposal to initialize a project payment agreement.
               </p>
               <button
                 type="button"
@@ -247,7 +247,7 @@ export default function IndividualClientWorkspace() {
                 <div className="mt-5 grid gap-4 md:grid-cols-2">
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
                     <p className="text-xs font-semibold text-[#1C2459]">
-                      40% Upfront (${agr.upfrontAmount.toLocaleString()})
+                      Kickoff payment (${agr.upfrontAmount.toLocaleString()})
                     </p>
                     {upfront?.paidAt ? (
                       <p className="mt-2 text-xs font-semibold text-[#16A34A]">
@@ -263,14 +263,14 @@ export default function IndividualClientWorkspace() {
                         className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C2459] px-3.5 text-xs font-semibold text-white disabled:opacity-45"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
-                        <span>Open 40% Checkout</span>
+                        <span>Open kickoff checkout</span>
                       </button>
                     )}
                   </div>
 
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
                     <p className="text-xs font-semibold text-[#1C2459]">
-                      60% Completion (${agr.completionAmount.toLocaleString()})
+                      Completion payment (${agr.completionAmount.toLocaleString()})
                     </p>
                     {completion?.paidAt ? (
                       <p className="mt-2 text-xs font-semibold text-[#16A34A]">
@@ -286,7 +286,7 @@ export default function IndividualClientWorkspace() {
                         className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#6757C8] px-3.5 text-xs font-semibold text-white disabled:opacity-45"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
-                        <span>Open 60% Checkout</span>
+                        <span>Open completion checkout</span>
                       </button>
                     )}
                   </div>
@@ -507,7 +507,7 @@ export default function IndividualClientWorkspace() {
             );
             if (res.mode !== "LIVE_CHECKOUT") {
               setNotice(
-                `${checkoutTarget.stage === "UPFRONT_40" ? "40% upfront" : "60% completion"} checkout authorized via ${provider}.`
+                `${checkoutTarget.stage === "UPFRONT_40" ? "Kickoff" : "Completion"} checkout authorized via ${provider}.`
               );
             }
             return res;

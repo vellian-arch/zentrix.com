@@ -344,7 +344,7 @@ export default function FreelancerWorkspace() {
                         ${agr.freelancerGrossAmount.toLocaleString()} payout
                       </p>
                       <p className="text-xs text-[#59617F]">
-                        {agr.installments[0]?.paidAt ? "40% Upfront Paid" : "Awaiting 40% Upfront"}
+                        {agr.installments[0]?.paidAt ? "Kickoff funding confirmed" : "Awaiting client kickoff funding"}
                       </p>
                     </div>
                   </div>
@@ -803,7 +803,7 @@ export default function FreelancerWorkspace() {
               Active Projects & Deliverable Submissions
             </h1>
             <p className="mt-1 text-sm text-[#59617F]">
-              Confirm agreement terms, monitor client 40% kickoff / 60% completion installments, and submit versioned deliverables.
+              Confirm agreement terms, track project funding status, and submit versioned deliverables.
             </p>
           </div>
 
@@ -852,24 +852,24 @@ export default function FreelancerWorkspace() {
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4 text-xs">
                     <p className="font-semibold text-[#1C2459]">
-                      Upfront 40% (${agr.upfrontAmount.toLocaleString()})
+                      Kickoff funding
                     </p>
                     <p className="mt-1 text-[#59617F]">
                       {upfront?.paidAt
-                        ? `Paid via ${upfront.provider} on ${upfront.paidAt.slice(0, 10)}`
-                        : "Pending client kickoff payment"}
+                        ? `Client kickoff funding confirmed via ${upfront.provider} on ${upfront.paidAt.slice(0, 10)}`
+                        : "Awaiting client kickoff funding"}
                     </p>
                   </div>
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4 text-xs">
                     <p className="font-semibold text-[#1C2459]">
-                      Completion 60% (${agr.completionAmount.toLocaleString()})
+                      Completion funding
                     </p>
                     <p className="mt-1 text-[#59617F]">
                       {agr.payoutDispatchedAt
                         ? `Released to ${agr.payoutDestinationLabel}`
                         : completion?.paidAt
-                          ? "Paid by client · payout dispatching"
-                          : "Releases after client approves delivery"}
+                          ? "Client completion funding confirmed · payout remains held until delivery approval"
+                          : "Awaiting client completion funding"}
                     </p>
                   </div>
                 </div>
