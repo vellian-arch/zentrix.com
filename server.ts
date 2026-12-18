@@ -46,7 +46,8 @@ import {
   verifyPayPalWebhookSignature,
 } from "./payments.ts";
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
+const configuredDataDir = process.env.ZENTRIX_DATA_DIR?.trim();
+const DATA_DIR = path.resolve(configuredDataDir || path.join(process.cwd(), "data"));
 const PRIMARY_STORE_FILE = path.join(DATA_DIR, "zentrix-store.json");
 const FALLBACK_STORE_FILE = "/tmp/zentrix-marketplace-store-v2.json";
 const PRIMARY_AUTH_FILE = path.join(DATA_DIR, "zentrix-auth.json");
@@ -57,13 +58,46 @@ function resolveDataPath(primary: string, fallback: string): string {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.accessSync(DATA_DIR, fs.constants.W_OK);
     return primary;
-  } catch {
+  } catch (error) {
+    if (configuredDataDir) {
+      throw new Error(
+        `ZENTRIX_DATA_DIR is configured but is not writable: ${DATA_DIR}. Check the mounted persistent disk.`,
+        { cause: error }
+      );
+    }
+    console.warn(
+      `ZENTRIX data directory is not writable; using temporary fallback storage: ${fallback}`
+    );
     return fallback;
   }
 }
 
 const STORE_FILE = resolveDataPath(PRIMARY_STORE_FILE, FALLBACK_STORE_FILE);
 const AUTH_FILE = resolveDataPath(PRIMARY_AUTH_FILE, FALLBACK_AUTH_FILE);
+
+if (process.env.NODE_ENV === "production" && !configuredDataDir) {
+  console.warn(
+    "ZENTRIX_DATA_DIR is not configured. Local application data may be lost when the hosting instance restarts or redeploys. Mount a persistent disk and set ZENTRIX_DATA_DIR to its mount path."
+  );
+}
+
+function writeJsonAtomically(filePath: string, value: unknown): void {
+  const temporaryPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    try {
+      if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+    } catch {
+      // Preserve the original persistence error.
+    }
+    throw error;
+  }
+}
 const SESSION_COOKIE_NAME = "zentrix_session";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 let cachedSessionSecret: string | null = null;
@@ -82,29 +116,29 @@ interface AuthSecretsStore {
 }
 
 function loadAuthSecrets(): AuthSecretsStore {
-  try {
-    if (fs.existsSync(AUTH_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) as AuthSecretsStore;
-      return {
-        sessionSigningKey: parsed.sessionSigningKey,
-        adminCredentialHash: parsed.adminCredentialHash,
-        userPasswordHashes: parsed.userPasswordHashes ?? {},
-        tokenVersions: parsed.tokenVersions ?? {},
-        passwordResetTokens: parsed.passwordResetTokens ?? {},
-      };
-    }
-  } catch {
-    // Fall back to empty store
+  if (!fs.existsSync(AUTH_FILE)) {
+    return { userPasswordHashes: {}, tokenVersions: {}, passwordResetTokens: {} };
   }
-  return { userPasswordHashes: {}, tokenVersions: {}, passwordResetTokens: {} };
+  let parsed: AuthSecretsStore;
+  try {
+    parsed = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) as AuthSecretsStore;
+  } catch (error) {
+    throw new Error(
+      `ZENTRIX authentication store is unreadable at ${AUTH_FILE}. Refusing to reset credentials automatically.`,
+      { cause: error }
+    );
+  }
+  return {
+    sessionSigningKey: parsed.sessionSigningKey,
+    adminCredentialHash: parsed.adminCredentialHash,
+    userPasswordHashes: parsed.userPasswordHashes ?? {},
+    tokenVersions: parsed.tokenVersions ?? {},
+    passwordResetTokens: parsed.passwordResetTokens ?? {},
+  };
 }
 
 function saveAuthSecrets(secrets: AuthSecretsStore): void {
-  try {
-    fs.writeFileSync(AUTH_FILE, JSON.stringify(secrets, null, 2), "utf8");
-  } catch {
-    // Ignore ephemeral write error
-  }
+  writeJsonAtomically(AUTH_FILE, secrets);
 }
 
 function getSessionSecret(): string {
@@ -1572,10 +1606,17 @@ function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | u
 }
 
 function loadStore(): StoreState {
-  try {
-    if (fs.existsSync(STORE_FILE)) {
+  if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, "utf8");
-      const parsed = JSON.parse(raw) as StoreState;
+      let parsed: StoreState;
+      try {
+        parsed = JSON.parse(raw) as StoreState;
+      } catch (error) {
+        throw new Error(
+          `ZENTRIX data store is unreadable at ${STORE_FILE}. Refusing to replace existing marketplace data with seed data.`,
+          { cause: error }
+        );
+      }
       const seedDefaults = createSeedState();
       const avatarDefaults: Record<string, string> = {
         user_freelancer_1: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
@@ -1640,9 +1681,6 @@ function loadStore(): StoreState {
       }
       ensureUserMaps(parsed);
       return parsed;
-    }
-  } catch {
-    // Fall back to clean seed state
   }
   const seed = createSeedState();
   saveStore(seed);
@@ -1650,11 +1688,7 @@ function loadStore(): StoreState {
 }
 
 function saveStore(state: StoreState): void {
-  try {
-    fs.writeFileSync(STORE_FILE, JSON.stringify(state, null, 2), "utf8");
-  } catch {
-    // Ignore ephemeral write errors
-  }
+  writeJsonAtomically(STORE_FILE, state);
 }
 
 function addNotification(
