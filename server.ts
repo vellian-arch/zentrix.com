@@ -3448,6 +3448,23 @@ async function startServer() {
     const minB = Number(body.minimumBudget ?? 3500);
     const maxB = Number(body.maximumBudget ?? Math.max(minB, 6000));
     const days = Number(body.deadlineDays ?? 21);
+    const employmentTypes = ["FULL_TIME", "PART_TIME", "CONTRACT", "FREELANCE", "INTERNSHIP"] as const;
+    const workArrangements = ["REMOTE", "HYBRID", "ONSITE"] as const;
+    const experienceLevels = ["MID", "SENIOR", "STAFF"] as const;
+    const salaryPeriods = ["FIXED_PROJECT", "MONTHLY", "HOURLY"] as const;
+    const employmentType = body.employmentType ?? "CONTRACT";
+    const workArrangement = body.workArrangement ?? "REMOTE";
+    const experienceLevel = body.experienceLevel ?? "SENIOR";
+    const salaryPeriod = body.salaryPeriod ?? "FIXED_PROJECT";
+    if (
+      !employmentTypes.includes(employmentType as (typeof employmentTypes)[number]) ||
+      !workArrangements.includes(workArrangement as (typeof workArrangements)[number]) ||
+      !experienceLevels.includes(experienceLevel as (typeof experienceLevels)[number]) ||
+      !salaryPeriods.includes(salaryPeriod as (typeof salaryPeriods)[number])
+    ) {
+      res.status(400).json({ message: "One or more job classification values are invalid." });
+      return;
+    }
     if (!Number.isFinite(minB) || !Number.isFinite(maxB) || minB < 100 || maxB > 1_000_000 || maxB < minB) {
       res.status(400).json({ message: "Provide valid project budgets ($100 - $1,000,000)." });
       return;
@@ -3476,14 +3493,14 @@ async function startServer() {
       summary: cleanSummary,
       description: cleanText(body.description, 5000) || cleanSummary,
       discipline: cleanText(body.discipline, 80) || "Software Engineering",
-      employmentType: body.employmentType || "CONTRACT",
-      workArrangement: body.workArrangement || "REMOTE",
-      experienceLevel: body.experienceLevel || "SENIOR",
+      employmentType,
+      workArrangement,
+      experienceLevel,
       location: cleanText(body.location, 80) || "Remote",
       minimumBudget: Math.round(minB),
       maximumBudget: Math.round(maxB),
       currency: "USD",
-      salaryPeriod: body.salaryPeriod || "FIXED_PROJECT",
+      salaryPeriod,
       status: "PUBLISHED",
       requiredSkills:
         Array.isArray(body.requiredSkills) && body.requiredSkills.length > 0
