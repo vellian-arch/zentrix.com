@@ -148,6 +148,39 @@ test(
       const jobId = jobResult.data.job.id;
       assert.ok(jobId);
 
+      const unverifiedPublicJobs = await api("/api/jobs");
+      assert.ok(!unverifiedPublicJobs.data.data.some((job) => job.id === jobId));
+
+      const adminClaim = await api("/api/auth/admin-claim", {
+        method: "POST",
+        body: { passcode: "SmokeTest-Admin-2026!" },
+      });
+      assert.equal(adminClaim.response.status, 201, JSON.stringify(adminClaim.data));
+      const adminToken = adminClaim.data.token;
+      const companyOrgId = companyReg.data.user.organizationId;
+      const verifyCompany = await api(`/api/admin/organizations/${companyOrgId}/verification`, {
+        token: adminToken,
+        method: "PATCH",
+        body: { verificationStatus: "VERIFIED" },
+      });
+      assert.equal(verifyCompany.response.status, 200, JSON.stringify(verifyCompany.data));
+
+      const invalidCommissionChange = await api("/api/admin/settings", {
+        token: adminToken,
+        method: "PATCH",
+        body: { platformCommissionRate: 35 },
+      });
+      assert.equal(invalidCommissionChange.response.status, 400);
+      const fixedCommission = await api("/api/admin/settings", {
+        token: adminToken,
+        method: "PATCH",
+        body: { platformCommissionRate: 40 },
+      });
+      assert.equal(fixedCommission.response.status, 200);
+
+      const verifiedPublicJobs = await api("/api/jobs");
+      assert.ok(verifiedPublicJobs.data.data.some((job) => job.id === jobId));
+
       const profileUpdate = await api("/api/freelancer/profile", {
         token: freelancerToken,
         method: "PUT",
