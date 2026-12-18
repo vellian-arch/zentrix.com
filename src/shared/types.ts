@@ -66,6 +66,20 @@ export interface FreelancerProfile {
   portfolio: PortfolioItem[];
 }
 
+export interface PublicFreelancerProfile {
+  userId: string;
+  headline: string;
+  bio: string;
+  location: string;
+  availability: "AVAILABLE" | "LIMITED" | "BOOKED";
+  githubHandle: string;
+  websiteUrl: string;
+  identityVerified: boolean;
+  avatarUrl?: string;
+  skills: FreelancerSkill[];
+  portfolio: PortfolioItem[];
+}
+
 export interface CompanyReview {
   id: string;
   reviewerName: string;
@@ -396,6 +410,7 @@ export interface StoreState {
   freelancerProfiles?: Record<string, FreelancerProfile>;
   publicFreelancerProfiles?: Record<string, PublicFreelancerPreview>;
   publicPortfolio?: PortfolioItem[];
+  publicFreelancerProfiles?: Record<string, PublicFreelancerProfile>;
   companies: CompanyOrganization[];
   jobs: JobListing[];
   bookmarks: string[];
