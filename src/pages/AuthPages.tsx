@@ -50,6 +50,10 @@ export function LoginPage() {
     setError("");
     try {
       const user = await login(email.trim(), password);
+      if (user?.emailVerified !== true) {
+        navigate("/verify-email");
+        return;
+      }
       const role = user?.role || "FREELANCER";
       if (nextParam && isNextPathAllowedForRole(nextParam, role)) {
         navigate(nextParam);
@@ -338,6 +342,10 @@ export function RegisterPage() {
         organizationName: role === "COMPANY" ? cleanOrg : undefined,
         password,
       });
+      if (user?.emailVerified !== true) {
+        navigate("/verify-email");
+        return;
+      }
       const resolvedRole = user?.role || role;
       if (nextParam && isNextPathAllowedForRole(nextParam, resolvedRole)) {
         navigate(nextParam);
@@ -572,8 +580,8 @@ export function ForgotPasswordPage() {
           {sent ? (
             <div className="mt-4 space-y-4">
               <p className="text-sm text-[#59617F]">
-                If an account exists for{" "}
-                <span className="font-semibold text-[#1C2459]">{email}</span>, your reset request has been logged. If you are already signed in, you can update your password directly below.
+                If an eligible account exists for{" "}
+                <span className="font-semibold text-[#1C2459]">{email}</span>, a secure password reset link has been sent. Check your inbox and follow the link within 15 minutes.
               </p>
               <div className="flex flex-wrap gap-3">
                 <Link
@@ -719,6 +727,8 @@ export function ResetPasswordPage() {
 
 export function VerifyEmailPage() {
   const { data, verifyEmail } = useMarketplace();
+  const [searchParams] = useSearchParams();
+  const verificationToken = searchParams.get("token") ?? "";
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
@@ -729,7 +739,7 @@ export function VerifyEmailPage() {
     setBusy(true);
     setError("");
     try {
-      await verifyEmail();
+      await verifyEmail(verificationToken || undefined);
       setConfirmed(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not verify email");
@@ -745,7 +755,7 @@ export function VerifyEmailPage() {
           <h1 className="font-display text-2xl font-bold text-[#1C2459]">
             Email Verification
           </h1>
-          {!activeUser ? (
+          {!activeUser && !verificationToken ? (
             <div className="mt-3 space-y-4">
               <p className="text-sm text-[#59617F]">
                 Sign in to your account to view or confirm your email verification status.
@@ -761,12 +771,14 @@ export function VerifyEmailPage() {
             <>
               <p className="mt-2 text-sm text-[#59617F]">
                 {verified
-                  ? `Your email (${activeUser.email}) is verified and ready for contracts and payouts.`
-                  : "Confirm your email address to unlock agreement confirmation and payout rails."}
+                  ? `Your email (${activeUser?.email ?? "address"}) is verified and ready for ZENTRIX features.`
+                  : verificationToken
+                    ? "Confirming the email address associated with this secure verification link."
+                    : `We need to verify ${activeUser?.email ?? "your email address"} before you can use marketplace features. Check your inbox for the verification link.`}
               </p>
               {error && <p className="mt-3 text-xs text-[#DC2626]">{error}</p>}
               <div className="mt-5">
-                {verified ? (
+                {verified && activeUser ? (
                   <Link
                     to={workspaceForRole(activeUser.role)}
                     className="inline-flex rounded-lg bg-[#1C2459] px-4 py-2.5 text-xs font-semibold text-white"
@@ -780,7 +792,11 @@ export function VerifyEmailPage() {
                     onClick={() => void handleVerify()}
                     className="rounded-lg bg-[#6757C8] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
                   >
-                    {busy ? "Verifying..." : "Verify Email Now"}
+                    {busy
+                      ? "Verifying..."
+                      : verificationToken
+                        ? "Verify Email Address"
+                        : "Resend Verification Email"}
                   </button>
                 )}
               </div>
