@@ -2574,6 +2574,27 @@ function sanitizeHackathonForViewer(
   };
 }
 
+function sanitizeCompanyForViewer(
+  company: CompanyOrganization,
+  viewer: UserAccount | null
+): CompanyOrganization {
+  if (viewer?.role === "ADMIN") return company;
+  return {
+    ...company,
+    reviews: company.reviews.map((review) => {
+      const { reviewerUserId, agreementId, ...safeReview } = review;
+      return {
+        ...safeReview,
+        ...(viewer?.role === "FREELANCER" &&
+        reviewerUserId === viewer.id &&
+        agreementId
+          ? { agreementId }
+          : {}),
+      };
+    }),
+  };
+}
+
 function sanitizeNotificationsForViewer(
   notifications: StoreState["notifications"],
   viewer: UserAccount
@@ -2638,7 +2659,7 @@ function sanitizeStateForViewer(
         portfolio: publicPortfolio,
       },
       publicPortfolio,
-      companies: state.companies,
+      companies: state.companies.map((company) => sanitizeCompanyForViewer(company, viewer)),
       jobs: publicJobs.map((job) => sanitizeJobForViewer(job, null)),
       bookmarks: [],
       applications: [],
