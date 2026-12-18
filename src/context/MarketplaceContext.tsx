@@ -42,7 +42,7 @@ interface MarketplaceContextValue {
     role: UserRole;
     organizationName?: string;
     password: string;
-  }) => Promise<UserAccount | null>;
+  }) => Promise<{ user: UserAccount | null; emailVerificationSent: boolean }>;
   markNotificationsRead: () => Promise<void>;
   toggleBookmark: (jobId: string) => Promise<void>;
   applyToJob: (
@@ -393,16 +393,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     organizationName?: string;
     password: string;
   }) => {
-    const res = await apiJson<{ user: UserAccount; token: string }>(
-      "/api/auth/register",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }
-    );
+    const res = await apiJson<{
+      user: UserAccount;
+      token: string;
+      verificationEmailSent?: boolean;
+    }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
     tokenRef.current = res.token ?? null;
     await refresh();
-    return res.user;
+    return {
+      user: res.user,
+      emailVerificationSent: res.verificationEmailSent === true,
+    };
   };
 
   const markNotificationsRead = async () => {
