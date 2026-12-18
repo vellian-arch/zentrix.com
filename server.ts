@@ -1727,6 +1727,10 @@ function loadStore(): StoreState {
         if (!u.avatarUrl && avatarDefaults[u.id]) {
           u.avatarUrl = avatarDefaults[u.id];
         }
+        // Preserve access for accounts created before email verification became mandatory.
+        if (u.emailVerified === undefined) {
+          u.emailVerified = true;
+        }
       });
       if (parsed.platformSettings) {
         if (!parsed.platformSettings.payoneerMode) {
