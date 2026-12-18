@@ -408,7 +408,6 @@ export interface StoreState {
   platformSettings: PlatformSettings;
   freelancerProfile: FreelancerProfile;
   freelancerProfiles?: Record<string, FreelancerProfile>;
-  publicFreelancerProfiles?: Record<string, PublicFreelancerPreview>;
   publicPortfolio?: PortfolioItem[];
   publicFreelancerProfiles?: Record<string, PublicFreelancerProfile>;
   companies: CompanyOrganization[];
