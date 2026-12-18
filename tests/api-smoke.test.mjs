@@ -1,0 +1,295 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tempRoot = await mkdtemp(path.join(tmpdir(), "zentrix-api-smoke-"));
+const port = 32000 + Math.floor(Math.random() * 20000);
+const baseUrl = `http://127.0.0.1:${port}`;
+const server = spawn(
+  process.execPath,
+  [
+    path.join(repositoryRoot, "node_modules", "tsx", "dist", "cli.mjs"),
+    path.join(repositoryRoot, "server.ts"),
+  ],
+  {
+    cwd: tempRoot,
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  }
+);
+
+let serverOutput = "";
+server.stdout.setEncoding("utf8").on("data", (chunk) => (serverOutput += chunk));
+server.stderr.setEncoding("utf8").on("data", (chunk) => (serverOutput += chunk));
+
+async function api(route, { token, method = "GET", body } = {}) {
+  const response = await fetch(`${baseUrl}${route}`, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text };
+  }
+  return { response, data };
+}
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (server.exitCode !== null) {
+      throw new Error(`ZENTRIX server exited early. Output:\n${serverOutput}`);
+    }
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // Server is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`ZENTRIX server did not become healthy. Output:\n${serverOutput}`);
+}
+
+test(
+  "public API, role isolation, job applications, profile preview, agreement and delivery workflow",
+  { timeout: 30_000 },
+  async () => {
+    try {
+      await waitForServer();
+
+      const health = await api("/api/health");
+      assert.equal(health.response.status, 200);
+      assert.equal(health.data.ok, true);
+
+      const publicBootstrap = await api("/api/marketplace/bootstrap");
+      assert.equal(publicBootstrap.response.status, 200);
+      assert.equal(publicBootstrap.data.authenticated, false);
+      assert.deepEqual(publicBootstrap.data.users, []);
+      assert.deepEqual(publicBootstrap.data.applications, []);
+      assert.deepEqual(publicBootstrap.data.agreements, []);
+
+      const publicJobs = await api("/api/jobs");
+      assert.equal(publicJobs.response.status, 200);
+      assert.ok(Array.isArray(publicJobs.data.data));
+
+      const companyReg = await api("/api/auth/register", {
+        method: "POST",
+        body: {
+          firstName: "Test",
+          lastName: "Company",
+          email: "company-smoke@example.test",
+          role: "COMPANY",
+          organizationName: "Smoke Test Systems",
+          password: "SmokeTest-Company-2026!",
+        },
+      });
+      assert.equal(companyReg.response.status, 201, JSON.stringify(companyReg.data));
+      const companyToken = companyReg.data.token;
+      assert.ok(companyToken);
+
+      const freelancerReg = await api("/api/auth/register", {
+        method: "POST",
+        body: {
+          firstName: "Test",
+          lastName: "Freelancer",
+          email: "freelancer-smoke@example.test",
+          role: "FREELANCER",
+          password: "SmokeTest-Freelancer-2026!",
+        },
+      });
+      assert.equal(freelancerReg.response.status, 201, JSON.stringify(freelancerReg.data));
+      const freelancerToken = freelancerReg.data.token;
+      assert.ok(freelancerToken);
+
+      const outsiderReg = await api("/api/auth/register", {
+        method: "POST",
+        body: {
+          firstName: "Other",
+          lastName: "Client",
+          email: "outsider-smoke@example.test",
+          role: "INDIVIDUAL_CLIENT",
+          password: "SmokeTest-Outsider-2026!",
+        },
+      });
+      assert.equal(outsiderReg.response.status, 201, JSON.stringify(outsiderReg.data));
+      const outsiderToken = outsiderReg.data.token;
+
+      const jobResult = await api("/api/jobs", {
+        token: companyToken,
+        method: "POST",
+        body: {
+          title: "Smoke Test Platform Engineer",
+          summary: "Build and validate a small production-ready API integration.",
+          description: "An end-to-end smoke-test project.",
+          minimumBudget: 1000,
+          maximumBudget: 5000,
+          deadlineDays: 30,
+          requiredSkills: ["TypeScript", "Node.js"],
+        },
+      });
+      assert.equal(jobResult.response.status, 201, JSON.stringify(jobResult.data));
+      const jobId = jobResult.data.job.id;
+      assert.ok(jobId);
+
+      const profileUpdate = await api("/api/freelancer/profile", {
+        token: freelancerToken,
+        method: "PUT",
+        body: {
+          headline: "Senior TypeScript Engineer",
+          bio: "Builds reliable APIs and developer platforms.",
+          location: "Nairobi, Kenya",
+          hourlyRate: 45,
+          availability: "AVAILABLE",
+          githubHandle: "smoke-engineer",
+          websiteUrl: "https://example.com",
+        },
+      });
+      assert.equal(profileUpdate.response.status, 200, JSON.stringify(profileUpdate.data));
+
+      const skillResult = await api("/api/freelancer/skills", {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          name: "TypeScript",
+          proficiency: "EXPERT",
+          yearsExperience: 6,
+        },
+      });
+      assert.equal(skillResult.response.status, 201, JSON.stringify(skillResult.data));
+
+      const portfolioResult = await api("/api/freelancer/portfolio", {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          title: "Smoke Test API",
+          summary: "A sample API project used to validate the ZENTRIX workflow.",
+          role: "Backend Engineer",
+          discipline: "Backend Engineering",
+          stack: "TypeScript, Node.js",
+          repositoryUrl: "https://github.com/example/smoke-api",
+        },
+      });
+      assert.equal(portfolioResult.response.status, 201, JSON.stringify(portfolioResult.data));
+
+      const applicationResult = await api(`/api/jobs/${jobId}/apply`, {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          proposedRate: 1200,
+          estimatedDays: 14,
+          coverNote: "I can deliver the scoped API project with tests and documentation.",
+        },
+      });
+      assert.equal(applicationResult.response.status, 201, JSON.stringify(applicationResult.data));
+      const applicationId = applicationResult.data.application.id;
+      assert.ok(applicationId);
+
+      const companyBootstrap = await api("/api/marketplace/bootstrap", { token: companyToken });
+      assert.equal(companyBootstrap.response.status, 200);
+      const preview = companyBootstrap.data.publicFreelancerProfiles?.[freelancerReg.data.user.id];
+      assert.ok(preview, "Hiring client should receive the applicant profile preview.");
+      assert.equal(preview.headline, "Senior TypeScript Engineer");
+      assert.equal(preview.bio, "Builds reliable APIs and developer platforms.");
+      assert.equal(preview.skills?.[0]?.name, "TypeScript");
+      assert.equal(preview.portfolio?.[0]?.title, "Smoke Test API");
+      assert.ok(companyBootstrap.data.applications.some((item) => item.id === applicationId));
+
+      const freelancerBootstrap = await api("/api/marketplace/bootstrap", { token: freelancerToken });
+      assert.equal(freelancerBootstrap.response.status, 200);
+      assert.equal(freelancerBootstrap.data.publicFreelancerProfiles, undefined);
+      assert.equal(freelancerBootstrap.data.freelancerProfile.headline, "Senior TypeScript Engineer");
+
+      const outsiderBootstrap = await api("/api/marketplace/bootstrap", { token: outsiderToken });
+      assert.equal(outsiderBootstrap.response.status, 200);
+      assert.ok(!outsiderBootstrap.data.applications.some((item) => item.id === applicationId));
+
+      const forbiddenUpdate = await api(`/api/applications/${applicationId}/status`, {
+        token: outsiderToken,
+        method: "PATCH",
+        body: { status: "ACCEPTED" },
+      });
+      assert.equal(forbiddenUpdate.response.status, 403);
+
+      const accepted = await api(`/api/applications/${applicationId}/status`, {
+        token: companyToken,
+        method: "PATCH",
+        body: { status: "ACCEPTED" },
+      });
+      assert.equal(accepted.response.status, 200, JSON.stringify(accepted.data));
+      const agreementId = accepted.data.agreement?.id;
+      assert.ok(agreementId);
+      assert.equal(accepted.data.agreement.totalAmount, 2000);
+      assert.equal(accepted.data.agreement.freelancerGrossAmount, 0);
+
+      const clientConfirm = await api(`/api/agreements/${agreementId}/confirm`, {
+        token: companyToken,
+        method: "POST",
+        body: { party: "CLIENT" },
+      });
+      assert.equal(clientConfirm.response.status, 200);
+
+      const freelancerConfirm = await api(`/api/agreements/${agreementId}/confirm`, {
+        token: freelancerToken,
+        method: "POST",
+        body: { party: "FREELANCER" },
+      });
+      assert.equal(freelancerConfirm.response.status, 200);
+      assert.equal(freelancerConfirm.data.agreement.status, "ACTIVE");
+
+      const delivery = await api(`/api/agreements/${agreementId}/deliver`, {
+        token: freelancerToken,
+        method: "POST",
+        body: {
+          message: "The implementation and verification are complete.",
+          artifactUrl: "https://github.com/example/smoke-api",
+        },
+      });
+      assert.equal(delivery.response.status, 201, JSON.stringify(delivery.data));
+
+      const review = await api(`/api/agreements/${agreementId}/review`, {
+        token: companyToken,
+        method: "POST",
+        body: { decision: "APPROVED", reviewNotes: "Smoke test approved." },
+      });
+      assert.equal(review.response.status, 200, JSON.stringify(review.data));
+      assert.equal(review.data.agreement.deliveryStatus, "APPROVED");
+      assert.equal(review.data.agreement.payoutStatus, "NOT_READY");
+      assert.ok(review.data.agreement.installments.every((item) => item.paidAt === null));
+
+      const freelancerAgreement = await api("/api/marketplace/bootstrap", {
+        token: freelancerToken,
+      });
+      const safeAgreement = freelancerAgreement.data.agreements.find((item) => item.id === agreementId);
+      assert.ok(safeAgreement);
+      assert.equal(safeAgreement.totalAmount, 0);
+      assert.equal(safeAgreement.upfrontAmount, 0);
+      assert.equal(safeAgreement.freelancerGrossAmount, 1200);
+      assert.ok(safeAgreement.installments.every((item) => item.amount === 0));
+      assert.notEqual(safeAgreement.payoutStatus, "DISPATCHED");
+    } finally {
+      server.kill("SIGTERM");
+      await new Promise((resolve) => {
+        if (server.exitCode !== null) return resolve();
+        server.once("exit", resolve);
+        setTimeout(resolve, 3000);
+      });
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  }
+);
