@@ -6087,9 +6087,13 @@ async function startServer() {
         return;
       }
       for (const criterion of hack.judgingCriteria) {
-        const raw = Object.prototype.hasOwnProperty.call(entryScores, criterion.id)
-          ? Number(entryScores[criterion.id])
-          : Number.NaN;
+        const rawValue = Object.prototype.hasOwnProperty.call(entryScores, criterion.id)
+          ? entryScores[criterion.id]
+          : undefined;
+        const raw =
+          rawValue === undefined || rawValue === null || rawValue === ""
+            ? Number.NaN
+            : Number(rawValue);
         if (!Number.isFinite(raw) || raw < 0 || raw > 100) {
           res.status(400).json({
             message: `Provide a score from 0 to 100 for ${entry.teamName}: ${criterion.label}.`,
