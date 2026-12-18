@@ -1729,7 +1729,10 @@ function addNotification(
     read: false,
     createdAt: new Date().toISOString(),
     ...(recipientUserIds?.length
-      ? { recipientUserIds: [...new Set(recipientUserIds.filter(Boolean))] }
+      ? {
+          recipientUserIds: [...new Set(recipientUserIds.filter(Boolean))],
+          readByUserIds: [],
+        }
       : {}),
   });
 }
@@ -2499,6 +2502,10 @@ function sanitizeNotificationsForViewer(
           `${n.title} ${n.body}`
         )
     )
+    .map(({ recipientUserIds: _omitRecipients, readByUserIds, ...notification }) => ({
+      ...notification,
+      read: notification.read || Boolean(readByUserIds?.includes(viewer.id)),
+    }))
     .map((n) =>
       n.category === "PAYMENT"
         ? {
@@ -3392,11 +3399,12 @@ async function startServer() {
     const user = requireRole(req, res, state);
     if (!user) return;
     state.notifications.forEach((notification) => {
-      if (
-        user.role === "ADMIN" ||
-        notification.recipientUserIds?.includes(user.id)
-      ) {
+      if (user.role === "ADMIN") {
         notification.read = true;
+      } else if (notification.recipientUserIds?.includes(user.id)) {
+        notification.readByUserIds = [
+          ...new Set([...(notification.readByUserIds ?? []), user.id]),
+        ];
       }
     });
     saveStore(state);
