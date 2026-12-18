@@ -1908,7 +1908,7 @@ async function executeAgreementPayout(
   const payoutDest = state.payoutAccounts.find(
     (p) => p.userId === agr.freelancerId && p.payoutsEnabled
   );
-  if (!payoutDest || (!state.platformSettings.automaticPayoutsEnabled && !forceRetry)) {
+  if (!payoutDest || !state.platformSettings.automaticPayoutsEnabled) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((i) => {
       if (i.status === "PAID") i.status = "HELD";
@@ -1917,9 +1917,7 @@ async function executeAgreementPayout(
   }
 
   const now = new Date().toISOString();
-  let payoutRef = forceRetry
-    ? `po_retry_${crypto.randomBytes(3).toString("hex")}`
-    : `po_${crypto.randomBytes(4).toString("hex")}`;
+  let payoutRef = `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
     if (payoutDest.provider === "STRIPE") {
@@ -2054,9 +2052,8 @@ async function executeAgreementPayout(
   state.webhookEvents.unshift({
     id: `wh_${crypto.randomBytes(3).toString("hex")}`,
     provider: payoutDest.provider,
-    eventType: forceRetry
-      ? "admin.payout.retry_dispatched"
-      : payoutDest.provider === "STRIPE"
+    eventType:
+      payoutDest.provider === "STRIPE"
         ? "transfer.created"
         : payoutDest.provider === "PAYONEER"
           ? "PAYONEER.PAYOUT.COMPLETED"
@@ -2071,7 +2068,7 @@ async function executeAgreementPayout(
 
   addNotification(
     state,
-    forceRetry ? "Held payout retried & dispatched" : "Freelancer payout dispatched",
+    "Freelancer payout dispatched",
     `$${agr.freelancerNetPayout.toLocaleString()} released to ${payoutDest.recipientLabel} for ${agr.jobTitle}.`,
     "PAYMENT"
   );
