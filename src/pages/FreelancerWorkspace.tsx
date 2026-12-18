@@ -25,6 +25,8 @@ function computeCompleteness(profile: {
   if (profile.githubHandle.trim()) score += 10;
   if (profile.skills.length >= 3) score += 10;
   if (profile.portfolio.length >= 1) score += 10;
+  if (profile.websiteUrl.trim()) score += 5;
+  if (avatarUrl.trim()) score += 5;
   return Math.min(100, score);
 }
 
@@ -122,9 +124,9 @@ export default function FreelancerWorkspace() {
   const completeness = useMemo(
     () =>
       profile
-        ? computeCompleteness(profile)
+        ? computeCompleteness(profile, currentUser?.avatarUrl ?? "")
         : 0,
-    [profile]
+    [profile, currentUser?.avatarUrl]
   );
 
   const myApps = data?.applications ?? [];
