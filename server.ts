@@ -2459,6 +2459,28 @@ function sanitizeStateForViewer(
     (app) => app.freelancerId === viewer.id || isAgreementClientOwner(viewer, app)
   );
 
+  const publicFreelancerProfiles = Object.fromEntries(
+    [...new Set(visibleApplications.map((application) => application.freelancerId))].map(
+      (freelancerId) => {
+        const profile = getFreelancerProfile(state, freelancerId);
+        return [
+          freelancerId,
+          {
+            headline: profile.headline,
+            bio: profile.bio,
+            location: profile.location,
+            availability: profile.availability,
+            githubHandle: profile.githubHandle,
+            websiteUrl: profile.websiteUrl,
+            identityVerified: profile.identityVerified,
+            skills: profile.skills ?? [],
+            portfolio: profile.portfolio ?? [],
+          },
+        ];
+      }
+    )
+  );
+
   const visibleJobs = state.jobs.filter(
     (job) =>
       job.status === "PUBLISHED" ||
@@ -2501,6 +2523,7 @@ function sanitizeStateForViewer(
         state.platformSettings?.platformCommissionRate ?? 40
       )
     ),
+    publicFreelancerProfiles,
     agreements: visibleAgreements.map((agr) =>
       sanitizeAgreementForViewer(agr, viewer.role)
     ),
