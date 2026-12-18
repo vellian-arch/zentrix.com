@@ -452,12 +452,22 @@ export default function IndividualClientWorkspace() {
                 className="rounded-xl border border-[#DCE5F5] bg-white p-6"
               >
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <p className="text-xs font-semibold text-[#6757C8]">{app.jobTitle}</p>
-                    <h2 className="mt-1 font-display text-lg font-bold text-[#1C2459]">
-                      {app.freelancerName}
-                    </h2>
-                    <p className="mt-1 text-xs text-[#59617F]">{app.freelancerHeadline}</p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    {profile?.avatarUrl && (
+                      <SafeImage
+                        src={profile.avatarUrl}
+                        alt={app.freelancerName}
+                        className="h-12 w-12 shrink-0 rounded-full object-cover"
+                        fallbackTitle={app.freelancerName.slice(0, 1)}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#6757C8]">{app.jobTitle}</p>
+                      <h2 className="mt-1 font-display text-lg font-bold text-[#1C2459]">
+                        {app.freelancerName}
+                      </h2>
+                      <p className="mt-1 text-xs text-[#59617F]">{profile?.headline || app.freelancerHeadline}</p>
+                    </div>
                   </div>
                   <div className="text-right">
                     <p className="font-mono text-sm font-bold tabular-nums text-[#1C2459]">
