@@ -5544,6 +5544,20 @@ async function startServer() {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
     if (!user) return;
+    if (user.role === "COMPANY") {
+      const sponsorOrganization = state.companies.find(
+        (company) => company.id === user.organizationId
+      );
+      if (
+        !sponsorOrganization?.verified ||
+        sponsorOrganization.verificationStatus !== "VERIFIED"
+      ) {
+        res.status(403).json({
+          message: "Only verified organizations can create public sponsored hackathons.",
+        });
+        return;
+      }
+    }
     const {
       title,
       track,
