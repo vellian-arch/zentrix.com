@@ -2557,7 +2557,7 @@ function sanitizeHackathonForViewer(
     registeredByCurrentUser: userReg,
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
-    netWinnerPool: hack.prizePool,
+    netWinnerPool: hack.netWinnerPool,
     reconciledProcessingFee: 0,
     entries: hack.entries.map((entry) => {
       const {
