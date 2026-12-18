@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ const server = spawn(
       ...process.env,
       NODE_ENV: "production",
       PORT: String(port),
+      ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   }
@@ -282,6 +283,16 @@ test(
       assert.equal(safeAgreement.freelancerGrossAmount, 1200);
       assert.ok(safeAgreement.installments.every((item) => item.amount === 0));
       assert.notEqual(safeAgreement.payoutStatus, "DISPATCHED");
+
+      const persistedStore = JSON.parse(
+        await readFile(path.join(tempRoot, "data", "zentrix-store.json"), "utf8")
+      );
+      assert.ok(persistedStore.users.some((user) => user.email === "freelancer-smoke@example.test"));
+      const persistedAuth = await readFile(
+        path.join(tempRoot, "data", "zentrix-auth.json"),
+        "utf8"
+      );
+      assert.ok(persistedAuth.length > 0);
     } finally {
       server.kill("SIGTERM");
       await new Promise((resolve) => {
