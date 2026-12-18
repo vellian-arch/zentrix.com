@@ -53,9 +53,31 @@ const FALLBACK_STORE_FILE = "/tmp/zentrix-marketplace-store-v2.json";
 const PRIMARY_AUTH_FILE = path.join(DATA_DIR, "zentrix-auth.json");
 const FALLBACK_AUTH_FILE = "/tmp/zentrix-auth-v2.json";
 
+function migrateLegacyDataFiles(): void {
+  if (!configuredDataDir) return;
+  const legacyDir = path.resolve(process.cwd(), "data");
+  const candidates = [
+    { source: path.join(legacyDir, "zentrix-store.json"), target: PRIMARY_STORE_FILE },
+    { source: FALLBACK_STORE_FILE, target: PRIMARY_STORE_FILE },
+    { source: path.join(legacyDir, "zentrix-auth.json"), target: PRIMARY_AUTH_FILE },
+    { source: FALLBACK_AUTH_FILE, target: PRIMARY_AUTH_FILE },
+  ];
+  for (const { source, target } of candidates) {
+    if (
+      path.resolve(source) !== path.resolve(target) &&
+      !fs.existsSync(target) &&
+      fs.existsSync(source)
+    ) {
+      fs.copyFileSync(source, target);
+      console.warn(`Migrated existing ZENTRIX data file into persistent storage: ${path.basename(target)}`);
+    }
+  }
+}
+
 function resolveDataPath(primary: string, fallback: string): string {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+    migrateLegacyDataFiles();
     fs.accessSync(DATA_DIR, fs.constants.W_OK);
     return primary;
   } catch (error) {
