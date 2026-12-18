@@ -14,9 +14,10 @@ function computeCompleteness(profile: {
   location: string;
   hourlyRate: number;
   githubHandle: string;
+  websiteUrl: string;
   skills: unknown[];
   portfolio: unknown[];
-}) {
+}, avatarUrl = "") {
   let score = 20;
   if (profile.headline.trim()) score += 15;
   if (profile.bio.trim().length > 20) score += 15;
