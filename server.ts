@@ -5054,8 +5054,13 @@ async function startServer() {
       res.status(400).json({ message: "Website URL must use a public http/https address." });
       return;
     }
-    if (avatarUrl && String(avatarUrl).trim() && !isSafeHttpUrl(String(avatarUrl))) {
-      res.status(400).json({ message: "Profile photo URL must use a public http/https address." });
+    if (
+      avatarUrl &&
+      String(avatarUrl).trim() &&
+      (!String(avatarUrl).trim().toLowerCase().startsWith("https://") ||
+        !isSafeHttpUrl(String(avatarUrl)))
+    ) {
+      res.status(400).json({ message: "Profile photo URL must use a public HTTPS address." });
       return;
     }
     let nextRate = profile.hourlyRate;
