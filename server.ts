@@ -2460,41 +2460,11 @@ function sanitizeStateForViewer(
     (app) => app.freelancerId === viewer.id || isAgreementClientOwner(viewer, app)
   );
 
-  const publicFreelancerProfiles = Object.fromEntries(
-    [...new Set(visibleApplications.map((application) => application.freelancerId))].map(
-      (freelancerId) => {
-        const profile = getFreelancerProfile(state, freelancerId);
-        return [
-          freelancerId,
-          {
-            headline: profile.headline,
-            bio: profile.bio,
-            location: profile.location,
-            availability: profile.availability,
-            githubHandle: profile.githubHandle,
-            websiteUrl: profile.websiteUrl,
-            identityVerified: profile.identityVerified,
-            skills: profile.skills ?? [],
-            portfolio: profile.portfolio ?? [],
-          },
-        ];
-      }
-    )
-  );
-
-  const visibleJobs = state.jobs.filter(
-    (job) =>
-      job.status === "PUBLISHED" ||
-      isOrgOwner(viewer, job.organizationId) ||
-      job.clientUserId === viewer.id
-  );
-
   const publicFreelancerProfiles: Record<string, PublicFreelancerProfile> = {};
   if (viewer.role === "COMPANY" || viewer.role === "INDIVIDUAL_CLIENT") {
     for (const application of visibleApplications) {
       if (application.freelancerId === viewer.id) continue;
-      const profile = state.freelancerProfiles?.[application.freelancerId];
-      if (!profile) continue;
+      const profile = getFreelancerProfile(state, application.freelancerId);
       const freelancerUser = state.users.find(
         (user) => user.id === application.freelancerId
       );
