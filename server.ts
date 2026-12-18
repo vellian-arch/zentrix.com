@@ -15,6 +15,7 @@ import type {
   PaymentDispute,
   PaymentProvider,
   PortfolioItem,
+  PublicFreelancerProfile,
   ProjectAgreement,
   StoreState,
   UserAccount,
@@ -2488,6 +2489,31 @@ function sanitizeStateForViewer(
       job.clientUserId === viewer.id
   );
 
+  const publicFreelancerProfiles: Record<string, PublicFreelancerProfile> = {};
+  if (viewer.role === "COMPANY" || viewer.role === "INDIVIDUAL_CLIENT") {
+    for (const application of visibleApplications) {
+      if (application.freelancerId === viewer.id) continue;
+      const profile = state.freelancerProfiles?.[application.freelancerId];
+      if (!profile) continue;
+      const freelancerUser = state.users.find(
+        (user) => user.id === application.freelancerId
+      );
+      publicFreelancerProfiles[application.freelancerId] = {
+        userId: profile.userId,
+        headline: profile.headline,
+        bio: profile.bio,
+        location: profile.location,
+        availability: profile.availability,
+        githubHandle: profile.githubHandle,
+        websiteUrl: profile.websiteUrl,
+        identityVerified: profile.identityVerified,
+        avatarUrl: freelancerUser?.avatarUrl,
+        skills: profile.skills ?? [],
+        portfolio: profile.portfolio ?? [],
+      };
+    }
+  }
+
   const viewerFreelancerProfile =
     viewer.role === "FREELANCER"
       ? getFreelancerProfile(state, viewer.id)
@@ -2508,6 +2534,7 @@ function sanitizeStateForViewer(
     currentUserId: viewer.id,
     freelancerProfile: viewerFreelancerProfile,
     publicPortfolio,
+    publicFreelancerProfiles,
     bookmarks: [...(state.bookmarksByUser?.[viewer.id] ?? [])],
     publicEscrowVolume,
     gatewayStatus,
