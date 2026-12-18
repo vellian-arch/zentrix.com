@@ -5048,10 +5048,14 @@ async function startServer() {
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
     const profile = getFreelancerProfile(state, freelancer.id);
-    const { headline, bio, location, hourlyRate, availability, githubHandle, websiteUrl } =
+    const { headline, bio, location, hourlyRate, availability, githubHandle, websiteUrl, avatarUrl } =
       req.body as Record<string, string | number | undefined>;
     if (websiteUrl && String(websiteUrl).trim() && !isSafeHttpUrl(String(websiteUrl))) {
       res.status(400).json({ message: "Website URL must use a public http/https address." });
+      return;
+    }
+    if (avatarUrl && String(avatarUrl).trim() && !isSafeHttpUrl(String(avatarUrl))) {
+      res.status(400).json({ message: "Profile photo URL must use a public http/https address." });
       return;
     }
     let nextRate = profile.hourlyRate;
@@ -5094,6 +5098,10 @@ async function startServer() {
     state.freelancerProfiles![freelancer.id] = updated;
     if (freelancer.id === state.freelancerProfile.userId) {
       state.freelancerProfile = updated;
+    }
+    const account = state.users.find((user) => user.id === freelancer.id);
+    if (account && typeof avatarUrl === "string") {
+      account.avatarUrl = avatarUrl.trim() || undefined;
     }
     saveStore(state);
     res.json({ profile: updated });
