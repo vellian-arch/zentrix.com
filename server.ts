@@ -3867,7 +3867,7 @@ async function startServer() {
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
     const job = state.jobs.find((j) => j.id === req.params.jobId);
-    if (!job || job.status !== "PUBLISHED") {
+    if (!job || !isJobPubliclyVisible(state, job)) {
       res.status(404).json({ message: "Published opportunity not found" });
       return;
     }
