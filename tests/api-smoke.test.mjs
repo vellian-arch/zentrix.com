@@ -213,7 +213,7 @@ test(
 
       const freelancerBootstrap = await api("/api/marketplace/bootstrap", { token: freelancerToken });
       assert.equal(freelancerBootstrap.response.status, 200);
-      assert.equal(freelancerBootstrap.data.publicFreelancerProfiles, undefined);
+      assert.deepEqual(freelancerBootstrap.data.publicFreelancerProfiles, {});
       assert.equal(freelancerBootstrap.data.freelancerProfile.headline, "Senior TypeScript Engineer");
 
       const outsiderBootstrap = await api("/api/marketplace/bootstrap", { token: outsiderToken });
