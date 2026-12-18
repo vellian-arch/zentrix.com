@@ -522,6 +522,20 @@ function isJobPubliclyVisible(state: StoreState, job: JobListing): boolean {
   );
 }
 
+function isHackathonPubliclyVisible(
+  state: StoreState,
+  hackathon: HackathonEvent
+): boolean {
+  if (!hackathon.sponsorOrganizationId) return true;
+  const organization = state.companies.find(
+    (company) => company.id === hackathon.sponsorOrganizationId
+  );
+  return Boolean(
+    organization?.verified &&
+      organization.verificationStatus === "VERIFIED"
+  );
+}
+
 function sanitizeJobForViewer(
   job: JobListing,
   viewer: UserAccount | null
@@ -2686,9 +2700,9 @@ function sanitizeStateForViewer(
       disputes: [],
       webhookEvents: [],
       notifications: [],
-      hackathons: state.hackathons.map((hack) =>
-        sanitizeHackathonForViewer(hack, null)
-      ),
+      hackathons: state.hackathons
+        .filter((hack) => isHackathonPubliclyVisible(state, hack))
+        .map((hack) => sanitizeHackathonForViewer(hack, null)),
     };
   }
 
@@ -2718,6 +2732,11 @@ function sanitizeStateForViewer(
   // Freelancers only receive published opportunities in their bootstrap data.
   const visibleJobs = state.jobs.filter(
     (job) => isJobPubliclyVisible(state, job) || isAgreementClientOwner(viewer, job)
+  );
+  const visibleHackathons = state.hackathons.filter(
+    (hack) =>
+      isHackathonPubliclyVisible(state, hack) ||
+      Boolean(viewer.organizationId && hack.sponsorOrganizationId === viewer.organizationId)
   );
 
   const visibleApplications = state.applications.filter(
@@ -2791,7 +2810,7 @@ function sanitizeStateForViewer(
     payoutAccounts: state.payoutAccounts.filter((p) => p.userId === viewer.id),
     disputes: state.disputes.filter((d) => visibleAgreementIds.has(d.agreementId)),
     webhookEvents: [],
-    hackathons: state.hackathons.map((hack) =>
+    hackathons: visibleHackathons.map((hack) =>
       sanitizeHackathonForViewer(hack, viewer)
     ),
     notifications: sanitizeNotificationsForViewer(state.notifications, viewer),
