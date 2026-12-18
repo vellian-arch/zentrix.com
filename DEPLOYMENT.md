@@ -36,7 +36,7 @@ Do not commit API keys or paste them into chat. Enter them only in Render's prot
 
 ## Automated validation
 
-The GitHub Actions workflow runs:
+The GitHub Actions workflow runs the following checks. The production build script also runs the TypeScript validation and API smoke tests before Vite, so Render's existing `npm install && npm run build` command performs the same checks during deployment:
 
 - `npm run lint` — TypeScript validation.
 - `npm test` — API smoke tests covering registration, email verification, password reset, role access, job visibility, proposal/profile privacy, hackathon participation, agreements and delivery approval.
