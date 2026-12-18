@@ -94,7 +94,7 @@ interface MarketplaceContextValue {
   updatePlatformSettings: (patch: Partial<PlatformSettings>) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   resetPassword: (password: string, resetToken?: string) => Promise<void>;
-  verifyEmail: (token?: string) => Promise<void>;
+  verifyEmail: (token?: string) => Promise<{ verified: boolean; emailSent: boolean }>;
   addCompanyReview: (
     companyId: string,
     payload: { rating: number; projectTitle: string; comment: string }
@@ -595,12 +595,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const verifyEmail = async (token?: string) => {
-    const result = await authedJson<{ token?: string }>("/api/auth/verify-email", {
+    const result = await authedJson<{
+      token?: string;
+      user?: UserAccount;
+      verificationEmailSent?: boolean;
+    }>("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token }),
     });
     if (result.token) tokenRef.current = result.token;
     await refresh();
+    return {
+      verified: result.user?.emailVerified === true,
+      emailSent: result.verificationEmailSent === true,
+    };
   };
 
   const addCompanyReview = async (
