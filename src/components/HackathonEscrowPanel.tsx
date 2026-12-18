@@ -59,6 +59,15 @@ export default function HackathonEscrowPanel({
   const [crit3Weight, setCrit3Weight] = useState("25");
 
   const currentOrgId = data?.currentUser?.organizationId;
+  const sponsorOrganization = data?.companies.find(
+    (organization) => organization.id === currentOrgId
+  );
+  const canCreateHackathon =
+    mode === "ADMIN" ||
+    Boolean(
+      sponsorOrganization?.verified &&
+        sponsorOrganization.verificationStatus === "VERIFIED"
+    );
   const allHackathons = data?.hackathons ?? [];
   const hackathons =
     mode === "ADMIN"
@@ -275,15 +284,22 @@ export default function HackathonEscrowPanel({
         </div>
         <button
           type="button"
+          disabled={!canCreateHackathon}
           onClick={() => setShowCreateForm((p) => !p)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-bold text-[#D8F04A] hover:bg-[#121940] whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C2459] px-4 py-2 text-xs font-bold text-[#D8F04A] hover:bg-[#121940] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>{showCreateForm ? "Close Form" : "Sponsor New Hackathon"}</span>
+          <span>{showCreateForm ? "Close Form" : canCreateHackathon ? "Sponsor New Hackathon" : "Verification Required"}</span>
         </button>
       </div>
 
-      {showCreateForm && (
+      {mode === "COMPANY" && !canCreateHackathon && (
+        <p className="rounded-xl border border-[#DCE5F5] bg-white px-4 py-3 text-xs text-[#59617F]">
+          Your organization must be verified by ZENTRIX before it can publish a public sponsored hackathon.
+        </p>
+      )}
+
+      {showCreateForm && canCreateHackathon && (
         <form
           onSubmit={handleCreate}
           className="space-y-4 rounded-2xl border border-[#DCE5F5] bg-white p-6"
