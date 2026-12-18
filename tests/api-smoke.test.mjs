@@ -109,6 +109,7 @@ test(
       assert.equal(health.response.status, 200);
       assert.equal(health.data.ok, true);
       assert.equal(health.data.persistentStorageConfigured, true);
+      assert.equal(health.data.transactionalEmailConfigured, true);
 
       const publicBootstrap = await api("/api/marketplace/bootstrap");
       assert.equal(publicBootstrap.response.status, 200);
