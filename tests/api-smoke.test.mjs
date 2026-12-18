@@ -315,6 +315,7 @@ test(
       const publicHackathons = await api("/api/marketplace/bootstrap");
       const publicHack = publicHackathons.data.hackathons.find((item) => item.id === hackathonId);
       assert.ok(publicHack);
+      assert.equal(publicHack.netWinnerPool, 3000);
       assert.equal(publicHack.entries[0].participantUserId, undefined);
 
       const profileUpdate = await api("/api/freelancer/profile", {
