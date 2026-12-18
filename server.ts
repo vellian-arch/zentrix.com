@@ -5922,7 +5922,7 @@ async function startServer() {
     const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
-    if (!hack) {
+    if (!hack || !isHackathonPubliclyVisible(state, hack)) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
@@ -5963,7 +5963,7 @@ async function startServer() {
     const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
-    if (!hack) {
+    if (!hack || !isHackathonPubliclyVisible(state, hack)) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
