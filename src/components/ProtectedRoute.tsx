@@ -40,6 +40,10 @@ export default function ProtectedRoute({
     return <Navigate to="/admin" replace />;
   }
 
+  if (user.emailVerified !== true) {
+    return <Navigate to="/verify-email" replace />;
+  }
+
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return <Navigate to={workspaceForRole(user.role)} replace />;
   }
