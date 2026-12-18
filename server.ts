@@ -1852,7 +1852,8 @@ function createAgreementForApplication(
     state,
     "New project agreement initialized",
     `${app.ownerName} accepted ${app.freelancerName}'s proposal for ${app.jobTitle}.`,
-    "AGREEMENT"
+    "AGREEMENT",
+    getAgreementNotificationRecipients(state, agreement)
   );
   return agreement;
 }
