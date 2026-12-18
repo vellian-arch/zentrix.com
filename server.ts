@@ -2746,6 +2746,7 @@ function sanitizeStateForViewer(
 
   return {
     ...restState,
+    companies: state.companies.map((company) => sanitizeCompanyForViewer(company, viewer)),
     users: [viewer],
     currentUserId: viewer.id,
     freelancerProfile: viewerFreelancerProfile,
