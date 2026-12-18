@@ -160,6 +160,12 @@ export default function CompanyWorkspace() {
         </div>
       </div>
 
+      {!myOrganizationVerified && (
+        <div className="mb-6 rounded-xl border border-[#DCE5F5] bg-white px-4 py-3 text-xs leading-5 text-[#59617F]">
+          Your organization is awaiting ZENTRIX verification. You can prepare roles and projects, but public job listings and sponsored hackathons will remain hidden until verification is approved.
+        </div>
+      )}
+
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <span className="text-xs font-medium text-[#59617F]">
           {companyAgreements.length} agreements · {companyJobs.length} roles
