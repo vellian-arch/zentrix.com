@@ -76,6 +76,8 @@ export interface CompanyReview {
   projectTitle: string;
   comment: string;
   createdAt: string;
+  reviewerUserId?: string;
+  agreementId?: string;
 }
 
 export interface CompanyOrganization {
