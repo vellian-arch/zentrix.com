@@ -43,6 +43,12 @@ export default function CompanyWorkspace() {
   const [deadlineDays, setDeadlineDays] = useState("21");
 
   const myOrgId = data?.currentUser?.organizationId;
+  const myOrganization = (data?.companies ?? []).find(
+    (organization) => organization.id === myOrgId
+  );
+  const myOrganizationVerified = Boolean(
+    myOrganization?.verified && myOrganization.verificationStatus === "VERIFIED"
+  );
   const companyJobs = (data?.jobs ?? []).filter(
     (j) => j.ownerType === "COMPANY" && Boolean(myOrgId && j.organizationId === myOrgId)
   );
@@ -103,7 +109,11 @@ export default function CompanyWorkspace() {
       });
       setTitle("");
       setSummary("");
-      setNotice("New opportunity published to the live marketplace.");
+      setNotice(
+        myOrganizationVerified
+          ? "New opportunity published to the live marketplace."
+          : "Your role was saved. It will become publicly visible after ZENTRIX verifies your organization."
+      );
       setTab("overview");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not publish role");
