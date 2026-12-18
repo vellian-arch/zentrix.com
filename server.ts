@@ -1718,7 +1718,8 @@ function addNotification(
   state: StoreState,
   title: string,
   body: string,
-  category: "PAYMENT" | "AGREEMENT" | "DELIVERY" | "DISPUTE" | "SYSTEM"
+  category: "PAYMENT" | "AGREEMENT" | "DELIVERY" | "DISPUTE" | "SYSTEM",
+  recipientUserIds?: string[]
 ) {
   state.notifications.unshift({
     id: `notif_${crypto.randomBytes(3).toString("hex")}`,
@@ -1727,7 +1728,37 @@ function addNotification(
     category,
     read: false,
     createdAt: new Date().toISOString(),
+    ...(recipientUserIds?.length
+      ? { recipientUserIds: [...new Set(recipientUserIds.filter(Boolean))] }
+      : {}),
   });
+}
+
+function getAgreementNotificationRecipients(
+  state: StoreState,
+  agreement: ProjectAgreement
+): string[] {
+  return [
+    agreement.freelancerId,
+    agreement.clientUserId,
+    ...state.users
+      .filter((user) => Boolean(agreement.organizationId && user.organizationId === agreement.organizationId))
+      .map((user) => user.id),
+  ].filter((id): id is string => Boolean(id));
+}
+
+function getHackathonNotificationRecipients(
+  state: StoreState,
+  hackathon: HackathonEvent
+): string[] {
+  return [
+    ...state.users
+      .filter((user) => Boolean(hackathon.sponsorOrganizationId && user.organizationId === hackathon.sponsorOrganizationId))
+      .map((user) => user.id),
+    ...hackathon.entries
+      .map((entry) => entry.participantUserId)
+      .filter((id): id is string => Boolean(id)),
+  ];
 }
 
 function createAgreementForApplication(
@@ -1884,7 +1915,8 @@ function applyAgreementInstallmentPayment(
     state,
     `${stage === "UPFRONT_40" ? "Kickoff" : "Completion"} payment received`,
     `${agr.ownerName} funded $${installment.amount.toLocaleString()} via ${provider} (${txRef}).`,
-    "PAYMENT"
+    "PAYMENT",
+    getAgreementNotificationRecipients(state, agr)
   );
   return true;
 }
@@ -1936,7 +1968,8 @@ function applyHackathonFunding(
     state,
     "Sponsor prize pool funded to ZENTRIX",
     `${hack.organizer} paid $${hack.prizePool.toLocaleString()} to ZENTRIX (${provider} · ${txRef}) for ${hack.title}.`,
-    "PAYMENT"
+    "PAYMENT",
+    getHackathonNotificationRecipients(state, hack)
   );
   return true;
 }
@@ -2009,7 +2042,8 @@ async function executeAgreementPayout(
           !isStripeConfigured()
             ? `Payout for ${agr.jobTitle} is held: configure STRIPE_SECRET_KEY in Secrets to enable automatic transfers.`
             : `Payout for ${agr.jobTitle} is held until freelancer completes Stripe Connect Express onboarding.`,
-          "PAYMENT"
+          "PAYMENT",
+          [agr.freelancerId]
         );
         return false;
       }
@@ -2092,7 +2126,8 @@ async function executeAgreementPayout(
       state,
       "Payout dispatch queued for retry",
       `Gateway payout for ${agr.jobTitle} encountered a transient error and was queued for retry.`,
-      "PAYMENT"
+      "PAYMENT",
+      [agr.freelancerId]
     );
     return false;
   }
@@ -2135,7 +2170,8 @@ async function executeAgreementPayout(
     state,
     "Freelancer payout dispatched",
     `$${agr.freelancerNetPayout.toLocaleString()} released to ${payoutDest.recipientLabel} for ${agr.jobTitle}.`,
-    "PAYMENT"
+    "PAYMENT",
+    getAgreementNotificationRecipients(state, agr)
   );
   return true;
 }
@@ -2309,7 +2345,8 @@ async function executeHackathonWinnerPayouts(
       state,
       "Hackathon winner payouts dispatched",
       `Judging criteria verified and automated winner awards dispatched across ${winners.length} winning teams for ${hack.title}.`,
-      "PAYMENT"
+      "PAYMENT",
+      getHackathonNotificationRecipients(state, hack)
     );
     return true;
   }
@@ -2435,10 +2472,11 @@ function sanitizeHackathonForViewer(
 
 function sanitizeNotificationsForViewer(
   notifications: StoreState["notifications"],
-  viewerRole: UserRole
+  viewer: UserAccount
 ): StoreState["notifications"] {
-  if (viewerRole === "ADMIN") return notifications;
+  if (viewer.role === "ADMIN") return notifications;
   return notifications
+    .filter((notification) => notification.recipientUserIds?.includes(viewer.id))
     .filter(
       (n) =>
         !/commission|retained|40%\s*fee|60%\s*net|admin security|held payout retried|password reset requested/i.test(
@@ -2608,7 +2646,7 @@ function sanitizeStateForViewer(
     hackathons: state.hackathons.map((hack) =>
       sanitizeHackathonForViewer(hack, viewer)
     ),
-    notifications: sanitizeNotificationsForViewer(state.notifications, viewer.role),
+    notifications: sanitizeNotificationsForViewer(state.notifications, viewer),
   };
 }
 
@@ -3335,8 +3373,13 @@ async function startServer() {
     const state = loadStore();
     const user = requireRole(req, res, state);
     if (!user) return;
-    state.notifications.forEach((n) => {
-      n.read = true;
+    state.notifications.forEach((notification) => {
+      if (
+        user.role === "ADMIN" ||
+        notification.recipientUserIds?.includes(user.id)
+      ) {
+        notification.read = true;
+      }
     });
     saveStore(state);
     res.json({
@@ -4214,7 +4257,8 @@ async function startServer() {
       state,
       `Deliverable v${submission.version} submitted`,
       `${agr.freelancerName} submitted work for ${agr.jobTitle}.`,
-      "DELIVERY"
+      "DELIVERY",
+      getAgreementNotificationRecipients(state, agr)
     );
     saveStore(state);
     res.status(201).json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
@@ -4261,7 +4305,8 @@ async function startServer() {
       state,
       decision === "APPROVED" ? "Deliverable approved" : "Revision requested",
       `${agr.ownerName} marked ${agr.jobTitle} as ${decision.toLowerCase().replace("_", " ")}.`,
-      "DELIVERY"
+      "DELIVERY",
+      getAgreementNotificationRecipients(state, agr)
     );
     saveStore(state);
     res.json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
@@ -4340,7 +4385,8 @@ async function startServer() {
       state,
       "Payment dispute opened",
       `${dispute.openedByName} opened a dispute on ${agr.jobTitle}.`,
-      "DISPUTE"
+      "DISPUTE",
+      getAgreementNotificationRecipients(state, agr)
     );
     saveStore(state);
     res.status(201).json({ dispute });
@@ -4451,7 +4497,8 @@ async function startServer() {
       state,
       `Dispute ${decision.replaceAll("_", " ").toLowerCase()}`,
       `Admin resolved dispute on ${disp.jobTitle}.`,
-      "DISPUTE"
+      "DISPUTE",
+      getAgreementNotificationRecipients(state, agr ?? { freelancerId: "", clientUserId: undefined, organizationId: undefined } as ProjectAgreement)
     );
     saveStore(state);
     res.json({ dispute: disp, agreement: agr });
@@ -4624,7 +4671,8 @@ async function startServer() {
       state,
       `Organization ${status.toLowerCase()}`,
       `${org.name} verification status updated to ${status}.`,
-      "SYSTEM"
+      "SYSTEM",
+      state.users.filter((account) => account.organizationId === org.id).map((account) => account.id)
     );
     saveStore(state);
     res.json({ company: org });
@@ -5281,7 +5329,8 @@ async function startServer() {
       state,
       "Sponsored hackathon published",
       `${newHack.organizer} launched ${newHack.title} ($${totalPrize.toLocaleString()} prize pool).`,
-      "SYSTEM"
+      "SYSTEM",
+      getHackathonNotificationRecipients(state, newHack)
     );
     saveStore(state);
     res.status(201).json({ hackathon: sanitizeHackathonForViewer(newHack, user) });
@@ -5716,7 +5765,8 @@ async function startServer() {
       state,
       "Judging complete · winner payouts initiated",
       `${hack.title} submissions scored against judging criteria and automated winner awards initiated.`,
-      "PAYMENT"
+      "PAYMENT",
+      getHackathonNotificationRecipients(state, hack)
     );
 
     // Automatically disburse remaining 60% net pool from ZENTRIX to winners
