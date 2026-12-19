@@ -1335,7 +1335,7 @@ function createSeedState(): StoreState {
     },
   ];
 
-  const payoutAccounts = [];
+  const payoutAccounts: StoreState["payoutAccounts"] = [];
 
   const disputes: PaymentDispute[] = [
     {
@@ -4353,7 +4353,7 @@ async function startServer() {
     }
     const { stage, provider, returnPath } = req.body as {
       stage: "UPFRONT_40" | "COMPLETION_60";
-      provider: PaymentProvider;
+      provider?: PaymentProvider;
       returnPath?: string;
     };
     if (stage !== "UPFRONT_40" && stage !== "COMPLETION_60") {
@@ -4385,7 +4385,7 @@ async function startServer() {
       return;
     }
 
-    const chosenProvider = provider || "PAYPAL";
+    const chosenProvider: PaymentProvider = "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "INDIVIDUAL_CLIENT" ? "/individual-client" : "/company"
@@ -5258,9 +5258,9 @@ async function startServer() {
       typeof recipientEmail === "string" && recipientEmail.trim()
         ? recipientEmail.trim().toLowerCase()
         : freelancer.email;
-    if ((provider === "PAYPAL" || provider === "PAYONEER") && !isValidEmail(cleanRecipientEmail)) {
+    if (!isValidEmail(cleanRecipientEmail)) {
       res.status(400).json({
-        message: `A valid ${provider === "PAYONEER" ? "Payoneer" : "PayPal"} recipient email is required.`,
+        message: "A valid Payoneer recipient email is required.",
       });
       return;
     }
@@ -5312,9 +5312,6 @@ async function startServer() {
       existing.currency = cleanCurrency;
       existing.payoutsEnabled = payoutsEnabled;
       existing.status = payoutsEnabled ? "ENABLED" : "PENDING";
-      if (provider === "PAYPAL") {
-        existing.paypalEmail = cleanRecipientEmail;
-      }
       if (provider === "PAYONEER") {
         existing.payoneerPayeeId = payoneerPayeeId;
         existing.payoneerEmail = cleanRecipientEmail;
@@ -5323,14 +5320,13 @@ async function startServer() {
       state.payoutAccounts.push({
         id: `pay_${crypto.randomBytes(3).toString("hex")}`,
         userId: freelancer.id,
-        provider,
+        provider: "PAYONEER",
         status: payoutsEnabled ? "ENABLED" : "PENDING",
         recipientLabel: label,
         country: cleanCountry,
         currency: cleanCurrency,
         payoutsEnabled,
         connectedAt: new Date().toISOString(),
-        paypalEmail: provider === "PAYPAL" ? cleanRecipientEmail : undefined,
         payoneerPayeeId: provider === "PAYONEER" ? payoneerPayeeId : undefined,
         payoneerEmail: provider === "PAYONEER" ? cleanRecipientEmail : undefined,
       });
@@ -5692,7 +5688,7 @@ async function startServer() {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
-    const chosenProvider: PaymentProvider = provider || "PAYPAL";
+    const chosenProvider: PaymentProvider = "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "ADMIN" ? "/admin" : "/company"
