@@ -1784,6 +1784,61 @@ function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | u
   return state.freelancerProfile?.portfolio.find((p) => p.id === itemId);
 }
 
+function removeLegacyStripeData(state: StoreState): boolean {
+  let changed = false;
+  const settings = state.platformSettings as StoreState["platformSettings"] & {
+    stripeMode?: unknown;
+  };
+  if ("stripeMode" in settings) {
+    delete settings.stripeMode;
+    changed = true;
+  }
+
+  state.payoutAccounts = (state.payoutAccounts ?? []).filter((account) => {
+    if ((account.provider as string) === "STRIPE") {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  state.webhookEvents = (state.webhookEvents ?? []).filter((event) => {
+    if ((event.provider as string) === "STRIPE") {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  for (const agreement of state.agreements ?? []) {
+    for (const installment of agreement.installments ?? []) {
+      if ((installment.provider as string | undefined) === "STRIPE") {
+        delete installment.provider;
+        changed = true;
+      }
+    }
+    if (agreement.payoutDestinationLabel?.toLowerCase().includes("stripe")) {
+      agreement.payoutDestinationLabel = null;
+      changed = true;
+    }
+  }
+
+  for (const hackathon of state.hackathons ?? []) {
+    if ((hackathon.sponsorFundingProvider as string | undefined) === "STRIPE") {
+      delete hackathon.sponsorFundingProvider;
+      changed = true;
+    }
+    for (const entry of hackathon.entries ?? []) {
+      if (entry.payoutDestinationLabel?.toLowerCase().includes("stripe")) {
+        entry.payoutDestinationLabel = "Historical payout destination";
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
 function loadStore(): StoreState {
   if (runtimeStore) return runtimeStore;
   if (fs.existsSync(STORE_FILE)) {
@@ -1890,7 +1945,9 @@ function loadStore(): StoreState {
           };
         });
       }
+      const migratedLegacyProviders = removeLegacyStripeData(parsed);
       ensureUserMaps(parsed);
+      if (migratedLegacyProviders) writeJsonAtomically(STORE_FILE, parsed);
       return parsed;
   }
   const seed = createSeedState();
@@ -1955,8 +2012,10 @@ async function initializePostgresPersistence(): Promise<void> {
     if (!runtimeStore || !Array.isArray(runtimeStore.users) || !Array.isArray(runtimeStore.jobs)) {
       throw new Error("The PostgreSQL marketplace document is invalid. Refusing to replace it.");
     }
+    const migratedLegacyProviders = removeLegacyStripeData(runtimeStore);
     ensureUserMaps(runtimeStore);
     if (runtimeStore.platformSettings) runtimeStore.platformSettings.platformCommissionRate = 40;
+    if (migratedLegacyProviders) await saveStore(runtimeStore);
   } else {
     const initialState = createEmptyState();
     const inserted = await databasePool.query(
