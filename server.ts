@@ -2327,8 +2327,7 @@ function recordAgreementPayoutResult(
     agr.payoutStatus !== "PENDING" ||
     !(
       agr.payoutReference === referenceId ||
-      (!agr.payoutReference &&
-        Boolean(attemptReference) &&
+      (Boolean(attemptReference) &&
         agr.payoutAttemptReference === attemptReference)
     )
   ) {
@@ -2437,7 +2436,7 @@ async function executeAgreementPayout(
       ? isStripeWebhookConfigured()
       : payoutDest.provider === "PAYPAL"
         ? isPayPalWebhookConfigured()
-        : isPayoneerWebhookConfigured();
+        : isPayoneerConfigured() && isPayoneerWebhookConfigured();
   if (!webhookReady) {
     agr.payoutStatus = "FAILED";
     addNotification(
@@ -3180,7 +3179,14 @@ async function startServer() {
             transfer.id,
             event.id,
             event.type === "transfer.created" ? "SUCCEEDED" : "FAILED",
-            transfer.amount === undefined ? undefined : transfer.amount / 100,
+            transfer.amount === undefined
+              ? undefined
+              : transfer.amount /
+                (["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"].includes((transfer.currency || "").toLowerCase())
+                  ? 1
+                  : ["bhd", "jod", "kwd", "omr", "tnd"].includes((transfer.currency || "").toLowerCase())
+                    ? 1000
+                    : 100),
             transfer.currency,
             transfer.metadata?.payoutAttemptReference
           )
@@ -3251,7 +3257,10 @@ async function startServer() {
           payout_batch_id?: string;
           batch_id?: string;
           sender_batch_id?: string;
-          batch_header?: { payout_batch_id?: string };
+          batch_header?: {
+            payout_batch_id?: string;
+            sender_batch_header?: { sender_batch_id?: string };
+          };
           purchase_units?: { custom_id?: string }[];
         };
       };
@@ -3270,7 +3279,11 @@ async function startServer() {
             resource?.batch_header?.payout_batch_id ||
             ""
         );
-        const senderBatchId = String(resource?.sender_batch_id || "");
+        const senderBatchId = String(
+          resource?.sender_batch_id ||
+            resource?.batch_header?.sender_batch_header?.sender_batch_id ||
+            ""
+        );
         const agr = state.agreements.find(
           (item) =>
             item.payoutStatus === "PENDING" &&
@@ -3376,6 +3389,7 @@ async function startServer() {
 
       const payoutReference = String(data.payout_id || data.id || data.transaction_id || "");
       const payoutAttemptReference = String(data.client_reference_id || data.reference_id || "");
+      const providerEventId = String(payload.id || data.event_id || `${eventType}:${payoutReference}:${data.status || ""}`);
       const payoutStatus = String(data.status || "").toUpperCase();
       if (
         payoutReference &&
@@ -3396,13 +3410,13 @@ async function startServer() {
         );
         if (
           agr &&
-          payload.id &&
+          providerEventId &&
           recordAgreementPayoutResult(
             state,
             agr,
             "PAYONEER",
             payoutReference,
-            payload.id,
+            providerEventId,
             ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
               ? "SUCCEEDED"
               : "FAILED",
