@@ -2383,7 +2383,7 @@ function recordAgreementPayoutResult(
   agr.payoutAttemptReference = null;
   agr.payoutDispatchedAt = now;
   agr.installments.forEach((installment) => {
-    if (installment.paidAt) {
+    if (installment.stage === "COMPLETION_60" && installment.paidAt) {
       installment.status = "RELEASED";
       installment.releasedAt = now;
     }
@@ -2435,7 +2435,7 @@ async function executeAgreementPayout(
   if (!payoutDest || !state.platformSettings.automaticPayoutsEnabled) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((i) => {
-      if (i.status === "PAID") i.status = "HELD";
+      if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
     });
     return false;
   }
@@ -2463,6 +2463,11 @@ async function executeAgreementPayout(
         : isPayoneerConfigured() && isPayoneerWebhookConfigured();
   if (!webhookReady) {
     agr.payoutStatus = "FAILED";
+    agr.installments.forEach((installment) => {
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") {
+        installment.status = "HELD";
+      }
+    });
     addNotification(
       state,
       "Payout held · webhook verification unavailable",
@@ -2502,7 +2507,7 @@ async function executeAgreementPayout(
       } else if (state.platformSettings.stripeMode === "LIVE") {
         agr.payoutStatus = payoutDest.stripeAccountId ? "FAILED" : "HELD_NO_DESTINATION";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2535,7 +2540,7 @@ async function executeAgreementPayout(
       } else if (state.platformSettings.paypalMode === "LIVE") {
         agr.payoutStatus = "FAILED";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2560,7 +2565,7 @@ async function executeAgreementPayout(
       } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
         agr.payoutStatus = payoutDest.payoneerPayeeId ? "FAILED" : "HELD_NO_DESTINATION";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2579,6 +2584,11 @@ async function executeAgreementPayout(
     // the request. Keep this attempt pending and reconcile by its stable
     // idempotency/reference key instead of risking a second transfer.
     agr.payoutStatus = "PENDING";
+    agr.installments.forEach((installment) => {
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") {
+        installment.status = "HELD";
+      }
+    });
     addNotification(
       state,
       "Payout awaiting provider reconciliation",
