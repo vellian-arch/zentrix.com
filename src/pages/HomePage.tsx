@@ -190,7 +190,7 @@ export default function HomePage() {
 
               <div className="mt-4 grid grid-cols-3 divide-x divide-white/15 border-t border-white/15 pt-4">
                 <div className="pr-3">
-                  <p className="text-[11px] text-white/70">40% Kickoff</p>
+                  <p className="text-[11px] text-white/70">Upfront Payment</p>
                   <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#D8F04A]">
                     ${kickoffAmount.toLocaleString()}
                   </p>
