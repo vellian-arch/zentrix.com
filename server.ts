@@ -2306,6 +2306,79 @@ function applyHackathonFunding(
   return true;
 }
 
+function recordAgreementPayoutResult(
+  state: StoreState,
+  agr: ProjectAgreement,
+  provider: PaymentProvider,
+  referenceId: string,
+  providerEventId: string,
+  outcome: "SUCCEEDED" | "FAILED",
+  amount?: number,
+  currency?: string
+): boolean {
+  if (state.webhookEvents.some((ev) => ev.providerEventId === providerEventId)) {
+    return false;
+  }
+  if (
+    agr.payoutStatus !== "PENDING" ||
+    !agr.payoutReference ||
+    agr.payoutReference !== referenceId
+  ) {
+    return false;
+  }
+  if (amount !== undefined && Math.round(amount * 100) !== Math.round(agr.freelancerNetPayout * 100)) {
+    return false;
+  }
+  if (currency && currency.toUpperCase() !== agr.currency.toUpperCase()) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  state.webhookEvents.unshift({
+    id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+    provider,
+    eventType: outcome === "SUCCEEDED" ? "PAYOUT.CONFIRMED" : "PAYOUT.FAILED",
+    agreementId: agr.id,
+    referenceId,
+    amount: agr.freelancerNetPayout,
+    currency: agr.currency,
+    status: "PROCESSED",
+    providerEventId,
+    receivedAt: now,
+  });
+
+  if (outcome === "FAILED") {
+    agr.payoutStatus = "FAILED";
+    agr.payoutReference = null;
+    addNotification(
+      state,
+      "Freelancer payout failed",
+      `The payment provider reported that the payout for ${agr.jobTitle} failed. It remains unpaid and can be safely retried.`,
+      "PAYMENT",
+      [agr.freelancerId]
+    );
+    return true;
+  }
+
+  agr.status = "COMPLETED";
+  agr.payoutStatus = "DISPATCHED";
+  agr.payoutDispatchedAt = now;
+  agr.installments.forEach((installment) => {
+    if (installment.paidAt) {
+      installment.status = "RELEASED";
+      installment.releasedAt = now;
+    }
+  });
+  addNotification(
+    state,
+    "Freelancer payout confirmed",
+    `The provider confirmed the full ${agr.freelancerNetPayout.toLocaleString()} payout to ${agr.payoutDestinationLabel || "the freelancer's payout destination"} for ${agr.jobTitle}.`,
+    "PAYMENT",
+    getAgreementNotificationRecipients(state, agr)
+  );
+  return true;
+}
+
 async function executeAgreementPayout(
   state: StoreState,
   agr: ProjectAgreement
@@ -2328,6 +2401,7 @@ async function executeAgreementPayout(
   // before the freelancer's full share can be dispatched.
   if (
     agr.payoutStatus === "DISPATCHED" ||
+    agr.payoutStatus === "PENDING" ||
     hasOpenDispute ||
     !allPaid ||
     !hasClientApprovedSubmission ||
@@ -2348,6 +2422,8 @@ async function executeAgreementPayout(
   }
 
   const now = new Date().toISOString();
+  const payoutAttempt = (agr.payoutAttempt ?? 0) + 1;
+  agr.payoutAttempt = payoutAttempt;
   let payoutRef = `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
@@ -2362,6 +2438,7 @@ async function executeAgreementPayout(
             agreementId: agr.id,
             freelancerId: agr.freelancerId,
           },
+          idempotencyKey: `zentrix-${agr.id}-payout-${payoutAttempt}`,
         });
         payoutRef = transfer.transferId;
       } else if (state.platformSettings.stripeMode === "LIVE") {
@@ -2393,7 +2470,7 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceKey: agr.id,
+          referenceKey: `${agr.id}_${payoutAttempt}`,
           settingMode: state.platformSettings.paypalMode,
         });
         payoutRef = batch.batchId;
@@ -2418,7 +2495,7 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceId: agr.id,
+          referenceId: `${agr.id}_${payoutAttempt}`,
           settingMode: state.platformSettings.payoneerMode,
         });
         payoutRef = po.payoutId;
@@ -2467,44 +2544,19 @@ async function executeAgreementPayout(
     return false;
   }
 
-  agr.status = "COMPLETED";
-  agr.payoutStatus = "DISPATCHED";
-  agr.payoutDispatchedAt = now;
+  // Provider API acceptance is not proof that the freelancer has been paid.
+  // Keep the agreement active and funds held until a verified provider webhook
+  // confirms this exact payout reference.
+  agr.payoutStatus = "PENDING";
+  agr.payoutReference = payoutRef;
   agr.payoutDestinationLabel = payoutDest.recipientLabel;
   agr.installments.forEach((i) => {
-    if (i.paidAt) {
-      i.status = "RELEASED";
-      i.releasedAt = now;
-    }
+    if (i.paidAt) i.status = "HELD";
   });
-
-  state.webhookEvents.forEach((ev) => {
-    if (ev.agreementId === agr.id && ev.status === "RETRY_QUEUED") {
-      ev.status = "PROCESSED";
-    }
-  });
-
-  state.webhookEvents.unshift({
-    id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-    provider: payoutDest.provider,
-    eventType:
-      payoutDest.provider === "STRIPE"
-        ? "transfer.created"
-        : payoutDest.provider === "PAYONEER"
-          ? "PAYONEER.PAYOUT.COMPLETED"
-          : "PAYMENT.PAYOUTS-ITEM.SUCCEEDED",
-    agreementId: agr.id,
-    referenceId: payoutRef,
-    amount: agr.freelancerNetPayout,
-    currency: agr.currency,
-    status: "PROCESSED",
-    receivedAt: now,
-  });
-
   addNotification(
     state,
-    "Freelancer payout dispatched",
-    `$${agr.freelancerNetPayout.toLocaleString()} released to ${payoutDest.recipientLabel} for ${agr.jobTitle}.`,
+    "Freelancer payout submitted",
+    `The ${agr.freelancerNetPayout.toLocaleString()} payout for ${agr.jobTitle} was submitted to the provider and is awaiting verified payment confirmation.`,
     "PAYMENT",
     getAgreementNotificationRecipients(state, agr)
   );
