@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { SMTPServer } from "smtp-server";
+import { simpleParser } from "mailparser";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -101,12 +102,16 @@ async function waitForServer() {
   throw new Error(`ZENTRIX server did not become healthy. Output:\n${serverOutput}`);
 }
 
-function emailTokenFor(recipient, subject) {
+async function emailTokenFor(recipient, subject) {
   const message = sentEmails.find(
-    (email) => email.includes(subject) && email.toLowerCase().includes(recipient.toLowerCase())
+    (email) =>
+      email.toLowerCase().includes(recipient.toLowerCase()) &&
+      email.toLowerCase().includes(subject.toLowerCase())
   );
   assert.ok(message, `Expected transactional email "${subject}" for ${recipient}`);
-  const match = message.match(/token=([a-f0-9]{64})/);
+  const parsed = await simpleParser(message);
+  const searchableContent = [parsed.text, parsed.html].filter(Boolean).join("\\n");
+  const match = searchableContent.match(/token=([a-f0-9]{64})/i);
   assert.ok(match, "Email must contain a 64-character one-time token.");
   return match[1];
 }
@@ -162,7 +167,7 @@ test(
         },
       });
       assert.equal(blockedBeforeVerification.response.status, 403);
-      const companyVerificationToken = emailTokenFor(
+      const companyVerificationToken = await emailTokenFor(
         "company-smoke@example.test",
         "Verify your ZENTRIX email address"
       );
@@ -193,7 +198,7 @@ test(
       let freelancerToken = freelancerReg.data.token;
       assert.ok(freelancerToken);
       assert.equal(freelancerReg.data.user.emailVerified, false);
-      const freelancerVerificationToken = emailTokenFor(
+      const freelancerVerificationToken = await emailTokenFor(
         "freelancer-smoke@example.test",
         "Verify your ZENTRIX email address"
       );
@@ -216,7 +221,7 @@ test(
       });
       assert.equal(outsiderReg.response.status, 201, JSON.stringify(outsiderReg.data));
       let outsiderToken = outsiderReg.data.token;
-      const outsiderVerificationToken = emailTokenFor(
+      const outsiderVerificationToken = await emailTokenFor(
         "outsider-smoke@example.test",
         "Verify your ZENTRIX email address"
       );
@@ -518,7 +523,7 @@ test(
         body: { email: "outsider-smoke@example.test" },
       });
       assert.equal(resetRequest.response.status, 200);
-      const resetToken = emailTokenFor(
+      const resetToken = await emailTokenFor(
         "outsider-smoke@example.test",
         "Reset your ZENTRIX password"
       );
