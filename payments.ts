@@ -1,18 +1,9 @@
 import crypto from "node:crypto";
 import type express from "express";
-import Stripe from "stripe";
 import type { PaymentGatewayStatus } from "./src/shared/types.ts";
 
 function envTrim(name: string): string {
   return (process.env[name] ?? "").trim();
-}
-
-export function isStripeConfigured(): boolean {
-  return Boolean(envTrim("STRIPE_SECRET_KEY"));
-}
-
-export function isStripeWebhookConfigured(): boolean {
-  return Boolean(envTrim("STRIPE_SECRET_KEY") && envTrim("STRIPE_WEBHOOK_SECRET"));
 }
 
 export function isPayPalConfigured(): boolean {
@@ -64,22 +55,11 @@ export function resolvePayoneerEnv(
   return settingMode === "LIVE" ? "live" : "sandbox";
 }
 
-export function resolveStripeEnv(settingMode?: "SANDBOX" | "LIVE"): "test" | "live" {
-  const key = envTrim("STRIPE_SECRET_KEY");
-  if (key.startsWith("sk_live_") || key.startsWith("rk_live_")) return "live";
-  if (key.startsWith("sk_test_") || key.startsWith("rk_test_")) return "test";
-  return settingMode === "LIVE" ? "live" : "test";
-}
-
 export function getPaymentGatewayStatus(
   paypalSettingMode?: "SANDBOX" | "LIVE",
-  payoneerSettingMode?: "SANDBOX" | "LIVE",
-  stripeSettingMode?: "SANDBOX" | "LIVE"
+  payoneerSettingMode?: "SANDBOX" | "LIVE"
 ): PaymentGatewayStatus {
   return {
-    stripeConfigured: isStripeConfigured(),
-    stripeWebhookConfigured: isStripeWebhookConfigured(),
-    stripeEnvironment: resolveStripeEnv(stripeSettingMode),
     paypalConfigured: isPayPalConfigured(),
     paypalWebhookConfigured: isPayPalWebhookConfigured(),
     paypalEnvironment: resolvePayPalEnv(paypalSettingMode),
@@ -116,155 +96,6 @@ export function sanitizeReturnPath(raw?: unknown, fallback = "/"): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
   return trimmed.slice(0, 200);
-}
-
-function getStripeClient(): Stripe {
-  const key = envTrim("STRIPE_SECRET_KEY");
-  if (!key) {
-    throw new Error("Stripe secret key is not configured.");
-  }
-  return new Stripe(key);
-}
-
-export async function createStripeCheckoutSession(params: {
-  amountUsd: number;
-  currency: string;
-  title: string;
-  description: string;
-  successUrl: string;
-  cancelUrl: string;
-  metadata: Record<string, string>;
-}): Promise<{ sessionId: string; checkoutUrl: string }> {
-  const stripe = getStripeClient();
-  const unitAmount = Math.max(50, Math.round(params.amountUsd * 100));
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    line_items: [
-      {
-        price_data: {
-          currency: (params.currency || "USD").toLowerCase(),
-          unit_amount: unitAmount,
-          product_data: {
-            name: params.title.slice(0, 120),
-            description: params.description.slice(0, 240),
-          },
-        },
-        quantity: 1,
-      },
-    ],
-    metadata: params.metadata,
-    success_url: params.successUrl,
-    cancel_url: params.cancelUrl,
-  });
-
-  if (!session.url) {
-    throw new Error("Stripe did not return a hosted checkout URL.");
-  }
-  return { sessionId: session.id, checkoutUrl: session.url };
-}
-
-export async function retrieveStripeCheckoutSession(sessionId: string): Promise<{
-  id: string;
-  paid: boolean;
-  amountTotalUsd: number;
-  paymentIntentId: string;
-  metadata: Record<string, string>;
-}> {
-  const stripe = getStripeClient();
-  const session = await stripe.checkout.sessions.retrieve(sessionId);
-  const piId =
-    typeof session.payment_intent === "string"
-      ? session.payment_intent
-      : session.payment_intent?.id || session.id;
-  return {
-    id: session.id,
-    paid: session.payment_status === "paid",
-    amountTotalUsd: Math.round((session.amount_total ?? 0) / 100),
-    paymentIntentId: piId,
-    metadata: (session.metadata ?? {}) as Record<string, string>,
-  };
-}
-
-export function constructStripeWebhookEvent(
-  rawBody: Buffer,
-  signature: string
-): Stripe.Event {
-  const stripe = getStripeClient();
-  const webhookSecret = envTrim("STRIPE_WEBHOOK_SECRET");
-  if (!webhookSecret) {
-    throw new Error("STRIPE_WEBHOOK_SECRET is not configured.");
-  }
-  return stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-}
-
-export async function createOrResumeStripeExpressOnboarding(params: {
-  existingAccountId?: string;
-  email: string;
-  country: string;
-  returnUrl: string;
-  refreshUrl: string;
-}): Promise<{ accountId: string; payoutsEnabled: boolean; onboardingUrl?: string }> {
-  const stripe = getStripeClient();
-  let accountId = params.existingAccountId;
-  let payoutsEnabled = false;
-
-  if (accountId) {
-    const existing = await stripe.accounts.retrieve(accountId);
-    payoutsEnabled = Boolean(existing.payouts_enabled);
-  } else {
-    const acct = await stripe.accounts.create({
-      type: "express",
-      country: params.country,
-      email: params.email,
-      capabilities: {
-        transfers: { requested: true },
-      },
-    });
-    accountId = acct.id;
-    payoutsEnabled = Boolean(acct.payouts_enabled);
-  }
-
-  if (payoutsEnabled) {
-    return { accountId, payoutsEnabled: true };
-  }
-
-  const link = await stripe.accountLinks.create({
-    account: accountId,
-    refresh_url: params.refreshUrl,
-    return_url: params.returnUrl,
-    type: "account_onboarding",
-  });
-
-  return { accountId, payoutsEnabled: false, onboardingUrl: link.url };
-}
-
-export async function checkStripeConnectAccountReady(accountId: string): Promise<boolean> {
-  const stripe = getStripeClient();
-  const acct = await stripe.accounts.retrieve(accountId);
-  return Boolean(acct.payouts_enabled);
-}
-
-export async function dispatchStripeTransfer(params: {
-  amountUsd: number;
-  currency: string;
-  destinationAccountId: string;
-  transferGroup: string;
-  metadata: Record<string, string>;
-  idempotencyKey: string;
-}): Promise<{ transferId: string }> {
-  const stripe = getStripeClient();
-  const amountCents = Math.max(100, Math.round(params.amountUsd * 100));
-  const transfer = await stripe.transfers.create(
-    {
-      amount: amountCents,
-      currency: (params.currency || "USD").toLowerCase(),
-      destination: params.destinationAccountId,
-      transfer_group: params.transferGroup,
-      metadata: params.metadata,
-    },
-    { idempotencyKey: params.idempotencyKey }
-  );
-  return { transferId: transfer.id };
 }
 
 function paypalBaseForEnv(env: "sandbox" | "live"): string {
@@ -588,125 +419,6 @@ async function getPayoneerAccessToken(
     );
   }
   return json.access_token;
-}
-
-export async function createPayoneerCheckoutSession(params: {
-  amountUsd: number;
-  currency: string;
-  title: string;
-  description: string;
-  referenceId: string;
-  returnUrl: string;
-  cancelUrl: string;
-  notificationUrl?: string;
-  metadata: Record<string, string>;
-  settingMode?: "SANDBOX" | "LIVE";
-}): Promise<{ sessionId: string; checkoutUrl: string }> {
-  const token = await getPayoneerAccessToken(params.settingMode);
-  const res = await fetch(`${payoneerProgramBaseUrl(params.settingMode)}/checkouts`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      transaction_id: params.referenceId,
-      country: "US",
-      payment: {
-        amount: Number(params.amountUsd.toFixed(2)),
-        currency: (params.currency || "USD").toUpperCase(),
-        reference: params.title.slice(0, 120),
-        description: params.description.slice(0, 240),
-      },
-      callback: {
-        return_url: params.returnUrl,
-        cancel_url: params.cancelUrl,
-        notification_url: params.notificationUrl,
-      },
-      metadata: params.metadata,
-    }),
-  });
-
-  const json = (await res.json()) as {
-    result?: { id?: string; long_id?: string; redirect_url?: string };
-    id?: string;
-    checkout_id?: string;
-    redirect_url?: string;
-    links?: { redirect?: string; approve?: string };
-    message?: string;
-    error?: string;
-  };
-
-  const sessionId =
-    json.result?.long_id || json.result?.id || json.checkout_id || json.id;
-  const checkoutUrl =
-    json.result?.redirect_url ||
-    json.redirect_url ||
-    json.links?.redirect ||
-    json.links?.approve;
-
-  if (!res.ok || !sessionId || !checkoutUrl) {
-    throw new Error(
-      json.message || json.error || "Could not create Payoneer checkout session."
-    );
-  }
-  return { sessionId, checkoutUrl };
-}
-
-export async function retrievePayoneerCheckoutSession(params: {
-  sessionId: string;
-  settingMode?: "SANDBOX" | "LIVE";
-}): Promise<{
-  id: string;
-  paid: boolean;
-  amountTotalUsd: number;
-  transactionRef: string;
-  metadata: Record<string, string>;
-}> {
-  const token = await getPayoneerAccessToken(params.settingMode);
-  const res = await fetch(
-    `${payoneerProgramBaseUrl(params.settingMode)}/checkouts/${encodeURIComponent(params.sessionId)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
-  );
-  const json = (await res.json()) as {
-    result?: {
-      id?: string;
-      status?: string;
-      transaction_id?: string;
-      payment?: { amount?: number };
-      metadata?: Record<string, string>;
-    };
-    status?: string;
-    transaction_id?: string;
-    payment?: { amount?: number };
-    metadata?: Record<string, string>;
-    message?: string;
-  };
-  if (!res.ok) {
-    throw new Error(json.message || "Could not verify Payoneer checkout session.");
-  }
-
-  const rawStatus = String(json.result?.status || json.status || "").toUpperCase();
-  const paid =
-    rawStatus === "CHARGED" ||
-    rawStatus === "COMPLETED" ||
-    rawStatus === "PAID" ||
-    rawStatus === "SUCCEEDED";
-
-  return {
-    id: json.result?.id || params.sessionId,
-    paid,
-    amountTotalUsd: Math.round(
-      Number(json.result?.payment?.amount ?? json.payment?.amount ?? 0)
-    ),
-    transactionRef:
-      json.result?.transaction_id || json.transaction_id || params.sessionId,
-    metadata: (json.result?.metadata ?? json.metadata ?? {}) as Record<string, string>,
-  };
 }
 
 export async function createOrResumePayoneerPayeeOnboarding(params: {
