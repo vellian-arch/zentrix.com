@@ -231,6 +231,7 @@ export interface ProjectAgreement {
   installments: Installment[];
   payoutStatus: "NOT_READY" | "HELD_NO_DESTINATION" | "FAILED" | "PENDING" | "DISPATCHED";
   payoutReference?: string | null;
+  payoutAttemptReference?: string | null;
   payoutAttempt?: number;
   payoutDispatchedAt: string | null;
   payoutDestinationLabel: string | null;
