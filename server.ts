@@ -2316,9 +2316,9 @@ function recordAgreementPayoutResult(
   referenceId: string,
   providerEventId: string,
   outcome: "SUCCEEDED" | "FAILED",
-  attemptReference?: string,
   amount?: number,
-  currency?: string
+  currency?: string,
+  attemptReference?: string
 ): boolean {
   if (state.webhookEvents.some((ev) => ev.provider === provider && ev.providerEventId === providerEventId)) {
     return false;
@@ -3181,7 +3181,8 @@ async function startServer() {
             event.id,
             event.type === "transfer.created" ? "SUCCEEDED" : "FAILED",
             transfer.amount === undefined ? undefined : transfer.amount / 100,
-            transfer.currency
+            transfer.currency,
+            transfer.metadata?.payoutAttemptReference
           )
         ) {
           await saveStore(state);
@@ -3249,6 +3250,7 @@ async function startServer() {
           custom_id?: string;
           payout_batch_id?: string;
           batch_id?: string;
+          sender_batch_id?: string;
           batch_header?: { payout_batch_id?: string };
           purchase_units?: { custom_id?: string }[];
         };
@@ -3268,13 +3270,13 @@ async function startServer() {
             resource?.batch_header?.payout_batch_id ||
             ""
         );
-        const agr = payoutBatchId
-          ? state.agreements.find(
-              (item) =>
-                item.payoutStatus === "PENDING" &&
-                item.payoutReference === payoutBatchId
-            )
-          : undefined;
+        const senderBatchId = String(resource?.sender_batch_id || "");
+        const agr = state.agreements.find(
+          (item) =>
+            item.payoutStatus === "PENDING" &&
+            ((payoutBatchId && item.payoutReference === payoutBatchId) ||
+              (senderBatchId && item.payoutAttemptReference === senderBatchId))
+        );
         const succeeded =
           eventType === "PAYMENT.PAYOUTSBATCH.SUCCESS" ||
           eventType === "PAYMENT.PAYOUTS-ITEM.SUCCEEDED";
@@ -3285,9 +3287,12 @@ async function startServer() {
             state,
             agr,
             "PAYPAL",
-            payoutBatchId,
+            payoutBatchId || senderBatchId,
             payload.id,
-            succeeded ? "SUCCEEDED" : "FAILED"
+            succeeded ? "SUCCEEDED" : "FAILED",
+            undefined,
+            undefined,
+            senderBatchId
           )
         ) {
           await saveStore(state);
@@ -3370,6 +3375,7 @@ async function startServer() {
       );
 
       const payoutReference = String(data.payout_id || data.id || data.transaction_id || "");
+      const payoutAttemptReference = String(data.client_reference_id || data.reference_id || "");
       const payoutStatus = String(data.status || "").toUpperCase();
       if (
         payoutReference &&
@@ -3385,7 +3391,8 @@ async function startServer() {
         const agr = state.agreements.find(
           (item) =>
             item.payoutStatus === "PENDING" &&
-            item.payoutReference === payoutReference
+            ((payoutReference && item.payoutReference === payoutReference) ||
+              (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
         );
         if (
           agr &&
@@ -3398,7 +3405,10 @@ async function startServer() {
             payload.id,
             ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
               ? "SUCCEEDED"
-              : "FAILED"
+              : "FAILED",
+            undefined,
+            undefined,
+            payoutAttemptReference
           )
         ) {
           await saveStore(state);
