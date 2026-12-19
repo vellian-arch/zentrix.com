@@ -185,7 +185,7 @@ export default function CheckoutModal({
                   ? `Complete ${pendingCheckout.provider} Hosted Checkout`
                   : stage === "UPFRONT_40"
                     ? "Pay ZENTRIX 40% Commission"
-                    : "Fund Completion Payment"}
+                    : "Pay Freelancer's 60% Completion Amount"}
             </h2>
           </div>
           <button
