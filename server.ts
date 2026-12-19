@@ -2587,102 +2587,110 @@ async function executeHackathonWinnerPayouts(
 
   const autoEnabled = state.platformSettings.automaticPayoutsEnabled;
   if (!autoEnabled && !forceManualRetry) {
-    winners.forEach((w) => {
-      if (w.payoutStatus !== "DISPATCHED") {
-        w.payoutStatus = "HELD_NO_DESTINATION";
+    winners.forEach((winner) => {
+      if (winner.payoutStatus !== "DISPATCHED" && winner.payoutStatus !== "PENDING") {
+        winner.payoutStatus = "HELD_NO_DESTINATION";
       }
     });
     hack.sponsorEscrowStatus = "PAYOUT_HELD";
     return false;
   }
 
-  const now = new Date().toISOString();
-  let allDispatched = true;
-
   for (const winner of winners) {
-    if (winner.payoutStatus === "DISPATCHED") continue;
+    // A pending request may already have been accepted by Payoneer. Never
+    // submit it again until its stable reference is reconciled by webhook.
+    if (winner.payoutStatus === "DISPATCHED" || winner.payoutStatus === "PENDING") {
+      continue;
+    }
 
     const participantRail = winner.participantUserId
       ? state.payoutAccounts.find(
           (p) => p.userId === winner.participantUserId && p.provider === "PAYONEER" && p.payoutsEnabled
         )
       : undefined;
-
-    const provider: PaymentProvider = "PAYONEER";
-    const destinationLabel =
-      participantRail?.recipientLabel ??
-      `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`;
-
-    if (!participantRail) {
+    if (
+      !participantRail?.payoneerPayeeId ||
+      !isPayoneerConfigured() ||
+      !isPayoneerWebhookConfigured()
+    ) {
       winner.payoutStatus = "HELD_NO_DESTINATION";
-      allDispatched = false;
       continue;
     }
 
-    let payoutRef = `po_hack_${crypto.randomBytes(3).toString("hex")}`;
+    const now = new Date().toISOString();
+    const attemptReference = `${hack.id}_${winner.id}`;
     const awardAmount = winner.netWinnerPayout ?? 0;
+    winner.payoutStatus = "PENDING";
+    winner.payoutAttemptReference = attemptReference;
+    winner.payoutReference = null;
+    winner.payoutDestinationLabel = participantRail.recipientLabel;
+    winner.paidAt = null;
+
+    // Persist the stable reference before the external request. This lets a
+    // fast webhook reconcile the payout even if it arrives before the API
+    // response is returned.
+    await saveStore(state);
 
     try {
-      if (provider === "PAYONEER") {
-        if (isPayoneerConfigured() && participantRail?.payoneerPayeeId) {
-          const po = await dispatchPayoneerPayout({
-            payeeId: participantRail.payoneerPayeeId,
-            amountUsd: awardAmount,
-            currency: hack.currency,
-            description: `ZENTRIX Hackathon Prize (${hack.title})`,
-            referenceId: `${hack.id}_${winner.id}`,
-            settingMode: state.platformSettings.payoneerMode,
-          });
-          payoutRef = po.payoutId;
-        } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
-          winner.payoutStatus = "HELD_NO_DESTINATION";
-          allDispatched = false;
-          continue;
-        }
+      const po = await dispatchPayoneerPayout({
+        payeeId: participantRail.payoneerPayeeId,
+        amountUsd: awardAmount,
+        currency: hack.currency,
+        description: `ZENTRIX Hackathon Prize (${hack.title})`,
+        referenceId: attemptReference,
+        settingMode: state.platformSettings.payoneerMode,
+      });
+
+      // A verified webhook may have arrived while the request was in flight.
+      if (winner.payoutStatus !== "DISPATCHED") {
+        winner.payoutReference = po.payoutId;
+        winner.payoutStatus = "PENDING";
       }
+      addNotification(
+        state,
+        "Hackathon winner payout submitted",
+        `The ${awardAmount.toLocaleString()} ${hack.currency} prize for ${winner.teamName} was submitted to Payoneer and is awaiting verified payment confirmation.`,
+        "PAYMENT",
+        [winner.participantUserId, ...getHackathonNotificationRecipients(state, hack)].filter(
+          (id): id is string => Boolean(id)
+        )
+      );
     } catch {
-      winner.payoutStatus = "HELD_NO_DESTINATION";
-      allDispatched = false;
+      // The provider may have accepted the request despite a timeout. Keep
+      // this attempt pending and do not risk a duplicate payout.
+      winner.payoutStatus = "PENDING";
       state.webhookEvents.unshift({
         id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-        provider,
-        eventType: "PAYONEER.PAYOUT.FAILED",
+        provider: "PAYONEER",
+        eventType: "PAYONEER.PAYOUT.AWAITING_RECONCILIATION",
         agreementId: hack.id,
-        referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
+        referenceId: attemptReference,
         amount: awardAmount,
         currency: hack.currency,
         status: "RETRY_QUEUED",
         receivedAt: now,
       });
-      continue;
+      addNotification(
+        state,
+        "Hackathon payout awaiting reconciliation",
+        `Payoneer's response for the ${winner.teamName} prize was inconclusive. The payout remains pending and will not be resubmitted until provider confirmation is reconciled.`,
+        "PAYMENT",
+        getHackathonNotificationRecipients(state, hack)
+      );
     }
-
-    winner.payoutStatus = "DISPATCHED";
-    winner.payoutReference = payoutRef;
-    winner.payoutDestinationLabel = destinationLabel;
-    winner.paidAt = now;
-
-    state.webhookEvents.unshift({
-      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-      provider,
-      eventType: "PAYONEER.PAYOUT.COMPLETED",
-      agreementId: hack.id,
-      referenceId: payoutRef,
-      amount: awardAmount,
-      currency: hack.currency,
-      status: "PROCESSED",
-      receivedAt: now,
-    });
+    await saveStore(state);
   }
 
-  if (allDispatched) {
+  const allPaid = winners.every((winner) => winner.payoutStatus === "DISPATCHED");
+  if (allPaid) {
+    const now = new Date().toISOString();
     hack.sponsorEscrowStatus = "WINNERS_PAID";
     hack.status = "COMPLETED";
     hack.winnersPaidAt = now;
     addNotification(
       state,
-      "Hackathon winner payouts dispatched",
-      `Judging criteria verified and automated winner awards dispatched across ${winners.length} winning teams for ${hack.title}.`,
+      "Hackathon winner payouts confirmed",
+      `Payoneer confirmed all ${winners.length} winner awards for ${hack.title}.`,
       "PAYMENT",
       getHackathonNotificationRecipients(state, hack)
     );
@@ -2690,6 +2698,7 @@ async function executeHackathonWinnerPayouts(
   }
 
   hack.sponsorEscrowStatus = "PAYOUT_HELD";
+  hack.winnersPaidAt = null;
   return false;
 }
 
@@ -3218,30 +3227,96 @@ async function startServer() {
           payoutStatus === "REJECTED" ||
           payoutStatus === "CANCELLED")
       ) {
-        const agr = state.agreements.find(
-          (item) =>
-            item.payoutStatus === "PENDING" &&
-            ((payoutReference && item.payoutReference === payoutReference) ||
-              (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
+        const succeeded = ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus);
+        const alreadyRecorded = state.webhookEvents.some(
+          (event) => event.providerEventId === providerEventId
         );
-        if (
-          agr &&
-          providerEventId &&
-          recordAgreementPayoutResult(
-            state,
-            agr,
-            "PAYONEER",
-            payoutReference || payoutAttemptReference,
-            providerEventId,
-            ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
-              ? "SUCCEEDED"
-              : "FAILED",
-            undefined,
-            undefined,
-            payoutAttemptReference
-          )
-        ) {
-          await saveStore(state);
+        if (!alreadyRecorded && providerEventId) {
+          const hackathonWinner = state.hackathons
+            .map((hack) => ({
+              hack,
+              winner: hack.entries.find(
+                (entry) =>
+                  entry.payoutStatus === "PENDING" &&
+                  ((payoutReference && entry.payoutReference === payoutReference) ||
+                    (payoutAttemptReference && entry.payoutAttemptReference === payoutAttemptReference))
+              ),
+            }))
+            .find((match) => Boolean(match.winner));
+          if (hackathonWinner?.winner) {
+            const { hack, winner } = hackathonWinner;
+            const now = new Date().toISOString();
+            winner.payoutStatus = succeeded ? "DISPATCHED" : "FAILED";
+            if (payoutReference) winner.payoutReference = payoutReference;
+            winner.paidAt = succeeded ? now : null;
+            state.webhookEvents.unshift({
+              id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+              provider: "PAYONEER",
+              eventType: succeeded ? "PAYONEER.PAYOUT.COMPLETED" : "PAYONEER.PAYOUT.FAILED",
+              agreementId: hack.id,
+              referenceId: payoutReference || payoutAttemptReference,
+              amount: winner.netWinnerPayout ?? 0,
+              currency: hack.currency,
+              status: "PROCESSED",
+              providerEventId,
+              receivedAt: now,
+            });
+            const winners = hack.entries.filter(
+              (entry) => entry.placement !== undefined && (entry.netWinnerPayout ?? 0) > 0
+            );
+            const allPaid = winners.length > 0 &&
+              winners.every((entry) => entry.payoutStatus === "DISPATCHED");
+            if (allPaid) {
+              hack.sponsorEscrowStatus = "WINNERS_PAID";
+              hack.status = "COMPLETED";
+              hack.winnersPaidAt = now;
+              addNotification(
+                state,
+                "Hackathon winner payouts confirmed",
+                `Payoneer confirmed all ${winners.length} winner awards for ${hack.title}.`,
+                "PAYMENT",
+                getHackathonNotificationRecipients(state, hack)
+              );
+            } else {
+              hack.sponsorEscrowStatus = "PAYOUT_HELD";
+              hack.winnersPaidAt = null;
+            }
+            addNotification(
+              state,
+              succeeded ? "Hackathon prize payout confirmed" : "Hackathon prize payout failed",
+              succeeded
+                ? `Payoneer confirmed the ${(winner.netWinnerPayout ?? 0).toLocaleString()} ${hack.currency} award for ${winner.teamName}.`
+                : `Payoneer reported that the ${winner.teamName} prize payout failed. The award remains unpaid and requires reconciliation before retry.`,
+              "PAYMENT",
+              [winner.participantUserId, ...getHackathonNotificationRecipients(state, hack)].filter(
+                (id): id is string => Boolean(id)
+              )
+            );
+            await saveStore(state);
+          } else {
+            const agr = state.agreements.find(
+              (item) =>
+                item.payoutStatus === "PENDING" &&
+                ((payoutReference && item.payoutReference === payoutReference) ||
+                  (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
+            );
+            if (
+              agr &&
+              recordAgreementPayoutResult(
+                state,
+                agr,
+                "PAYONEER",
+                payoutReference || payoutAttemptReference,
+                providerEventId,
+                succeeded ? "SUCCEEDED" : "FAILED",
+                undefined,
+                undefined,
+                payoutAttemptReference
+              )
+            ) {
+              await saveStore(state);
+            }
+          }
         }
       } else if (
         eventType === "CHECKOUT.COMPLETED" ||
