@@ -302,7 +302,7 @@ export default function IndividualClientWorkspace() {
                     </p>
                     {completion?.paidAt ? (
                       <p className="mt-2 text-xs font-semibold text-[#16A34A]">
-                        Completion payment received · payout processing
+                        Completion payment received · freelancer payout awaiting provider confirmation
                       </p>
                     ) : (
                       <button
