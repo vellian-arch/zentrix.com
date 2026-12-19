@@ -1873,6 +1873,33 @@ function removeLegacyStripeData(state: StoreState): boolean {
   return changed;
 }
 
+function reconcileUnverifiedSyntheticPayPalPayments(state: StoreState): boolean {
+  let changed = false;
+  for (const agreement of state.agreements ?? []) {
+    let agreementChanged = false;
+    for (const installment of agreement.installments ?? []) {
+      if (
+        installment.provider === "PAYPAL" &&
+        /^PAYPAL_[A-F0-9]{8}$/i.test(installment.transactionRef ?? "")
+      ) {
+        installment.status = "PENDING";
+        installment.provider = undefined;
+        installment.transactionRef = undefined;
+        installment.paidAt = null;
+        installment.processingFee = 0;
+        changed = true;
+        agreementChanged = true;
+      }
+    }
+    if (agreementChanged) {
+      agreement.reconciledFeeTotal = (agreement.installments ?? []).reduce(
+        (sum, item) => sum + (item.processingFee || 0), 0
+      );
+    }
+  }
+  return changed;
+}
+
 function loadStore(): StoreState {
   if (runtimeStore) return runtimeStore;
   if (fs.existsSync(STORE_FILE)) {
@@ -1980,8 +2007,9 @@ function loadStore(): StoreState {
         });
       }
       const migratedLegacyProviders = removeLegacyStripeData(parsed);
+      const reconciledSyntheticPayments = reconcileUnverifiedSyntheticPayPalPayments(parsed);
       ensureUserMaps(parsed);
-      if (migratedLegacyProviders) writeJsonAtomically(STORE_FILE, parsed);
+      if (migratedLegacyProviders || reconciledSyntheticPayments) writeJsonAtomically(STORE_FILE, parsed);
       return parsed;
   }
   const seed = createSeedState();
@@ -2047,9 +2075,10 @@ async function initializePostgresPersistence(): Promise<void> {
       throw new Error("The PostgreSQL marketplace document is invalid. Refusing to replace it.");
     }
     const migratedLegacyProviders = removeLegacyStripeData(runtimeStore);
+    const reconciledSyntheticPayments = reconcileUnverifiedSyntheticPayPalPayments(runtimeStore);
     ensureUserMaps(runtimeStore);
     if (runtimeStore.platformSettings) runtimeStore.platformSettings.platformCommissionRate = 40;
-    if (migratedLegacyProviders) await saveStore(runtimeStore);
+    if (migratedLegacyProviders || reconciledSyntheticPayments) await saveStore(runtimeStore);
   } else {
     const initialState = createEmptyState();
     const inserted = await databasePool.query(
@@ -3170,29 +3199,54 @@ async function startServer() {
         ) {
           await saveStore(state);
         }
-      } else if (
-        eventType === "CHECKOUT.ORDER.APPROVED" ||
-        eventType === "PAYMENT.CAPTURE.COMPLETED"
-      ) {
-        const resource = payload.resource;
-        const customId = String(
-          resource?.custom_id || resource?.purchase_units?.[0]?.custom_id || ""
-        );
-        const txRef = String(resource?.id || `PP_${crypto.randomBytes(4).toString("hex")}`);
-        if (customId.startsWith("agr:")) {
-          const [, agreementId, rawStage] = customId.split(":");
-          const agr = state.agreements.find((a) => a.id === agreementId);
-          const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
-          if (agr && applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", txRef)) {
-            await executeAgreementPayout(state, agr);
-            await saveStore(state);
+      } else if (eventType === "PAYMENT.CAPTURE.COMPLETED") {
+        const resource = payload.resource as typeof payload.resource & {
+          status?: string;
+          amount?: { value?: string; currency_code?: string };
+        };
+        const providerEventId = String(payload.id || "");
+        const txRef = String(resource?.id || "");
+        const customId = String(resource?.custom_id || "");
+        const amount = Number(resource?.amount?.value);
+        const currency = String(resource?.amount?.currency_code || "").toUpperCase();
+        const duplicateEvent = providerEventId &&
+          state.webhookEvents.some((event) => event.providerEventId === providerEventId);
+        if (
+          !duplicateEvent && providerEventId && txRef &&
+          resource?.status === "COMPLETED" &&
+          Number.isFinite(amount) && amount > 0 && currency
+        ) {
+          let changed = false;
+          if (customId.startsWith("agr:")) {
+            const [, agreementId, rawStage] = customId.split(":");
+            const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : rawStage === "UPFRONT_40" ? "UPFRONT_40" : null;
+            const agr = state.agreements.find((a) => a.id === agreementId);
+            const installment = stage && agr?.installments.find((item) => item.stage === stage);
+            if (
+              agr && stage && installment &&
+              installment.currency.toUpperCase() === currency &&
+              Math.abs(installment.amount - amount) < 0.01 &&
+              applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", txRef)
+            ) {
+              const recorded = state.webhookEvents.find((event) => event.referenceId === txRef);
+              if (recorded) recorded.providerEventId = providerEventId;
+              await executeAgreementPayout(state, agr);
+              changed = true;
+            }
+          } else if (customId.startsWith("hack:")) {
+            const [, hackathonId] = customId.split(":");
+            const hack = state.hackathons.find((item) => item.id === hackathonId);
+            if (
+              hack && hack.currency.toUpperCase() === currency &&
+              Math.abs(hack.prizePool - amount) < 0.01 &&
+              applyHackathonFunding(state, hack, "PAYPAL", txRef)
+            ) {
+              const recorded = state.webhookEvents.find((event) => event.referenceId === txRef);
+              if (recorded) recorded.providerEventId = providerEventId;
+              changed = true;
+            }
           }
-        } else if (customId.startsWith("hack:")) {
-          const [, hackathonId] = customId.split(":");
-          const hack = state.hackathons.find((h) => h.id === hackathonId);
-          if (hack && applyHackathonFunding(state, hack, "PAYPAL", txRef)) {
-            await saveStore(state);
-          }
+          if (changed) await saveStore(state);
         }
       }
 
@@ -4541,15 +4595,8 @@ async function startServer() {
       }
     }
 
-    const txRef = `PAYPAL_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-
-    applyAgreementInstallmentPayment(state, agr, stage, chosenProvider, txRef);
-    await executeAgreementPayout(state, agr);
-    await saveStore(state);
-    res.json({
-      mode: "SANDBOX",
-      referenceId: txRef,
-      agreement: sanitizeAgreementForViewer(agr, user.role),
+    res.status(503).json({
+      message: "PayPal checkout is unavailable. No payment was recorded. Please try again later.",
     });
   });
 
@@ -4583,9 +4630,9 @@ async function startServer() {
         });
         return;
       }
-      if (!capture.completed) {
+      if (!capture.completed || !capture.captureId || !Number.isFinite(capture.amountUsd)) {
         res.status(402).json({
-          message: "PayPal order has not been approved yet. Complete approval in PayPal first.",
+          message: "PayPal has not confirmed a completed capture. No payment was recorded.",
         });
         return;
       }
@@ -4600,8 +4647,20 @@ async function startServer() {
           res.status(403).json({ message: "Only the hiring party can confirm this payment." });
           return;
         }
-        const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
-        applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", capture.captureId);
+        const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : rawStage === "UPFRONT_40" ? "UPFRONT_40" : null;
+        const installment = stage && agr.installments.find((item) => item.stage === stage);
+        if (
+          !stage || !installment ||
+          installment.currency.toUpperCase() !== capture.currencyCode ||
+          Math.abs(installment.amount - capture.amountUsd) >= 0.01
+        ) {
+          res.status(409).json({ message: "Captured PayPal amount does not match this agreement installment. Payment requires reconciliation." });
+          return;
+        }
+        if (!applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", capture.captureId)) {
+          res.status(409).json({ message: "This installment is already paid or cannot be applied. Payment requires reconciliation." });
+          return;
+        }
         await executeAgreementPayout(state, agr);
         await saveStore(state);
         res.json({
@@ -4621,7 +4680,17 @@ async function startServer() {
           res.status(403).json({ message: "Only the sponsoring client or organization can confirm this deposit." });
           return;
         }
-        applyHackathonFunding(state, hack, "PAYPAL", capture.captureId);
+        if (
+          hack.currency.toUpperCase() !== capture.currencyCode ||
+          Math.abs(hack.prizePool - capture.amountUsd) >= 0.01
+        ) {
+          res.status(409).json({ message: "Captured PayPal amount does not match this hackathon funding amount. Payment requires reconciliation." });
+          return;
+        }
+        if (!applyHackathonFunding(state, hack, "PAYPAL", capture.captureId)) {
+          res.status(409).json({ message: "Hackathon funding is already recorded or cannot be applied." });
+          return;
+        }
         await saveStore(state);
         res.json({
           referenceId: capture.captureId,

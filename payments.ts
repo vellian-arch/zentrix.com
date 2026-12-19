@@ -220,6 +220,7 @@ export async function capturePayPalOrder(params: {
   captureId: string;
   customId: string;
   amountUsd: number;
+  currencyCode: string;
 }> {
   const { token, baseUrl: base } = await authenticatePayPal(params.settingMode);
 
@@ -243,7 +244,7 @@ export async function capturePayPalOrder(params: {
         captures?: {
           id: string;
           status: string;
-          amount?: { value?: string };
+          amount?: { value?: string; currency_code?: string };
         }[];
       };
     }[];
@@ -268,13 +269,13 @@ export async function capturePayPalOrder(params: {
 
   const unit = json.purchase_units?.[0];
   const capture = unit?.payments?.captures?.[0];
-  const completed =
-    json.status === "COMPLETED" || capture?.status === "COMPLETED";
+  const completed = capture?.status === "COMPLETED" && Boolean(capture.id);
   return {
     completed,
-    captureId: capture?.id || json.id || params.orderId,
+    captureId: completed ? capture!.id : "",
     customId: unit?.custom_id || "",
-    amountUsd: Math.round(Number(capture?.amount?.value || 0)),
+    amountUsd: Number(capture?.amount?.value || 0),
+    currencyCode: String(capture?.amount?.currency_code || "").toUpperCase(),
   };
 }
 
