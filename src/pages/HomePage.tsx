@@ -128,9 +128,6 @@ export default function HomePage() {
               <span aria-hidden="true">·</span>
               <span>Individual Clients</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums text-[#1C2459]">
-                40% Kickoff / 60% Delivery Schedule
-              </span>
             </div>
           </div>
 
