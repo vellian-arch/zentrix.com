@@ -2431,6 +2431,21 @@ async function executeAgreementPayout(
     return false;
   }
 
+  const freelancerAccount = state.users.find((user) => user.id === agr.freelancerId);
+  const destinationReady =
+    payoutDest.provider === "STRIPE"
+      ? Boolean(payoutDest.stripeAccountId)
+      : payoutDest.provider === "PAYPAL"
+        ? Boolean(payoutDest.paypalEmail || freelancerAccount?.email)
+        : Boolean(payoutDest.payoneerPayeeId);
+  if (!destinationReady) {
+    agr.payoutStatus = "HELD_NO_DESTINATION";
+    agr.installments.forEach((installment) => {
+      if (installment.status === "PAID") installment.status = "HELD";
+    });
+    return false;
+  }
+
   const webhookReady =
     payoutDest.provider === "STRIPE"
       ? isStripeWebhookConfigured()
