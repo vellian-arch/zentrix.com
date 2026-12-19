@@ -4386,7 +4386,7 @@ async function startServer() {
             title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX platform commission" : "Freelancer completion payment"})`,
             description: stage === "UPFRONT_40"
               ? "ZENTRIX's 40% platform commission. This payment is retained by ZENTRIX and is not a freelancer advance."
-              : `Final 60% freelancer payment for ${agr.freelancerName}, due only after the client approves completed delivery.`
+              : `Final 60% freelancer payment for ${agr.freelancerName}, due only after the client approves completed delivery.`,
             successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
             metadata: {
