@@ -321,8 +321,9 @@ export interface HackathonSubmissionEntry {
   prizePercentage?: number;
   grossPrizeShare?: number;
   netWinnerPayout?: number;
-  payoutStatus?: "PENDING" | "HELD_NO_DESTINATION" | "DISPATCHED";
+  payoutStatus?: "PENDING" | "HELD_NO_DESTINATION" | "DISPATCHED" | "FAILED";
   payoutReference?: string;
+  payoutAttemptReference?: string;
   payoutDestinationLabel?: string;
   paidAt?: string | null;
 }
