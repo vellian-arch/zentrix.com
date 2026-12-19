@@ -887,11 +887,13 @@ export default function FreelancerWorkspace() {
                       Your 60% completion payment
                     </p>
                     <p className="mt-1 text-[#59617F]">
-                      {agr.payoutDispatchedAt
-                        ? `Payout dispatched to ${agr.payoutDestinationLabel}`
-                        : completion?.paidAt
-                          ? "Client's 60% completion payment received · your full share is payable after delivery approval"
-                          : "Awaiting client completion payment after delivery approval"}
+                      {agr.payoutStatus === "PENDING"
+                        ? "Payout submitted to provider · awaiting verified confirmation"
+                        : agr.payoutDispatchedAt
+                          ? `Payout confirmed by provider · ${agr.payoutDestinationLabel}`
+                          : completion?.paidAt
+                            ? "Client's 60% completion payment received · payout is awaiting dispatch"
+                            : "Awaiting client completion payment after delivery approval"}
                     </p>
                   </div>
                 </div>
