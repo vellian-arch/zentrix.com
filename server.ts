@@ -2589,6 +2589,12 @@ async function executeAgreementPayout(
     return false;
   }
 
+  // A fast webhook may have confirmed the transfer while the API request
+  // was still returning. Never overwrite that confirmed state with PENDING.
+  if (agr.payoutStatus === "DISPATCHED" && agr.payoutReference === payoutRef) {
+    return true;
+  }
+
   // Provider API acceptance is not proof that the freelancer has been paid.
   // Keep the agreement active and funds held until a verified provider webhook
   // confirms this exact payout reference.
