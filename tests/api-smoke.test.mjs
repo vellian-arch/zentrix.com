@@ -38,6 +38,8 @@ const server = spawn(
     cwd: tempRoot,
     env: {
       ...process.env,
+      // Never inherit Render's production DATABASE_URL into the smoke-test server.
+      DATABASE_URL: process.env.ZENTRIX_SMOKE_TEST_DATABASE_URL || "",
       NODE_ENV: "production",
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
@@ -527,9 +529,11 @@ test(
       });
       assert.equal(loginAfterReset.response.status, 200);
 
-      if (process.env.DATABASE_URL) {
+      if (process.env.ZENTRIX_SMOKE_TEST_DATABASE_URL) {
         const { Pool } = await import("pg");
-        const database = new Pool({ connectionString: process.env.DATABASE_URL });
+        const database = new Pool({
+          connectionString: process.env.ZENTRIX_SMOKE_TEST_DATABASE_URL,
+        });
         try {
           const stateResult = await database.query(
             "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'marketplace'"
