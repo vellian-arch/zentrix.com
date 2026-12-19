@@ -333,6 +333,7 @@ export interface HackathonEvent {
   title: string;
   organizer: string;
   sponsorOrganizationId?: string;
+  sponsorUserId?: string;
   track: string;
   status: "ACTIVE" | "UPCOMING" | "COMPLETED";
   prizePool: number;
