@@ -1178,7 +1178,7 @@ export default function AdminWorkspace() {
 
             <div className="grid gap-3 md:grid-cols-2 text-xs">
               <div className="rounded-lg border border-[#DCE5F5] bg-white p-3.5">
-                <p className="font-semibold text-[#1C2459]">PayPal Orders &amp; Payouts API</p>
+                <p className="font-semibold text-[#1C2459]">PayPal Customer Checkout API</p>
                 <p
                   className={`mt-1 font-mono font-semibold ${
                     data?.gatewayStatus?.paypalConfigured
