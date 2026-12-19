@@ -3194,7 +3194,7 @@ async function startServer() {
             await saveStore(state);
           }
         }
-      } else if (event.type === "transfer.created" || event.type === "transfer.failed") {
+      } else if (event.type === "transfer.created" || event.type === "transfer.reversed") {
         const transfer = event.data.object as {
           id?: string;
           amount?: number;
