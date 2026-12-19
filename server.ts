@@ -4689,8 +4689,10 @@ async function startServer() {
           const checkout = await createPayoneerCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
-            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX 40% commission" : "Freelancer 60% completion payment"})`,
+            description: stage === "UPFRONT_40"
+              ? "ZENTRIX's platform commission. This payment is not a freelancer advance."
+              : `Final 60% freelancer payment for ${agr.freelancerName}, due after client-approved delivery.`,
             referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
             returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
