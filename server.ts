@@ -1786,10 +1786,10 @@ function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | u
 
 function removeLegacyStripeData(state: StoreState): boolean {
   let changed = false;
-  const settings = state.platformSettings as StoreState["platformSettings"] & {
+  const settings = state.platformSettings as (StoreState["platformSettings"] & {
     stripeMode?: unknown;
-  };
-  if ("stripeMode" in settings) {
+  }) | undefined;
+  if (settings && "stripeMode" in settings) {
     delete settings.stripeMode;
     changed = true;
   }
