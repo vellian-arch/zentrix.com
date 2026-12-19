@@ -45,10 +45,6 @@ export default function CheckoutModal({
   const estFee = Math.round(amount * 0.034 + 0.49);
 
   async function handleSubmit() {
-    if (showSandboxCardInput && !/^\d{4}$/.test(cardLast4)) {
-      setError("Enter the last four digits for the Stripe test card.");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -79,10 +75,6 @@ export default function CheckoutModal({
     try {
       const result = await confirmGatewayPayment({
         provider: pendingCheckout.provider,
-        sessionId:
-          pendingCheckout.provider === "PAYONEER"
-            ? pendingCheckout.referenceId
-            : undefined,
         orderId:
           pendingCheckout.provider === "PAYPAL"
             ? pendingCheckout.referenceId
@@ -105,10 +97,6 @@ export default function CheckoutModal({
         const result = await confirmGatewayPayment({
           provider: pendingCheckout.provider,
           sessionId:
-            pendingCheckout.provider === "STRIPE" ||
-            pendingCheckout.provider === "PAYONEER"
-              ? pendingCheckout.referenceId
-              : undefined,
           orderId:
             pendingCheckout.provider === "PAYPAL"
               ? pendingCheckout.referenceId
