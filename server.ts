@@ -4680,7 +4680,17 @@ async function startServer() {
           res.status(403).json({ message: "Only the sponsoring client or organization can confirm this deposit." });
           return;
         }
-        applyHackathonFunding(state, hack, "PAYPAL", capture.captureId);
+        if (
+          hack.currency.toUpperCase() !== capture.currencyCode ||
+          Math.abs(hack.prizePool - capture.amountUsd) >= 0.01
+        ) {
+          res.status(409).json({ message: "Captured PayPal amount does not match this hackathon funding amount. Payment requires reconciliation." });
+          return;
+        }
+        if (!applyHackathonFunding(state, hack, "PAYPAL", capture.captureId)) {
+          res.status(409).json({ message: "Hackathon funding is already recorded or cannot be applied." });
+          return;
+        }
         await saveStore(state);
         res.json({
           referenceId: capture.captureId,
