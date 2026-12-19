@@ -209,7 +209,7 @@ export function LoginPage() {
                   <div>
                     <p className="text-sm font-bold text-[#1C2459]">Freelancer Account</p>
                     <p className="text-xs text-[#59617F]">
-                      Build your engineering portfolio, apply to scoped briefs, and connect Stripe, PayPal, or Payoneer payouts.
+                      Build your engineering portfolio, apply to scoped briefs, and connect a Payoneer payout account.
                     </p>
                   </div>
                 </Link>
