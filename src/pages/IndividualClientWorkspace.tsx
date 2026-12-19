@@ -27,6 +27,7 @@ export default function IndividualClientWorkspace() {
     stage: "UPFRONT_40" | "COMPLETION_60";
   } | null>(null);
   const [disputeTarget, setDisputeTarget] = useState<ProjectAgreement | null>(null);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
@@ -53,7 +54,7 @@ export default function IndividualClientWorkspace() {
       clientJobIds.has(a.jobId)
   );
   const clientAgreements = (data?.agreements ?? []).filter(
-    (a) => a.ownerType === "INDIVIDUAL_CLIENT"
+    (a) => a.ownerType === "INDIVIDUAL_CLIENT" && Boolean(myUserId && a.clientUserId === myUserId)
   );
 
   const clientFreelancerProfiles = data?.publicFreelancerProfiles ?? {};
@@ -351,17 +352,20 @@ export default function IndividualClientWorkspace() {
                         key={sub.id}
                         className="rounded-lg border border-[#DCE5F5] bg-[#EAF6FF]/40 p-4 text-xs"
                       >
-                        <p className="font-mono font-semibold text-[#1C2459]">
-                          v{sub.version} · {sub.status}
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-mono font-semibold text-[#1C2459]">v{sub.version} · {sub.status.replaceAll("_", " ")}</p>
+                          {safeExternalHref(sub.artifactUrl) && <a href={safeExternalHref(sub.artifactUrl)!} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#6757C8] hover:underline">Inspect Artifact →</a>}
+                        </div>
                         <p className="mt-1.5 text-sm text-[#1C2459]">{sub.message}</p>
                         {sub.status === "SUBMITTED" && (
-                          <div className="mt-3 flex gap-2">
+                          <div className="mt-3 flex flex-col gap-2 border-t border-[#DCE5F5] pt-3 sm:flex-row sm:items-center">
+                            <input type="text" value={reviewNotes[agr.id] ?? ""} onChange={(e) => setReviewNotes((prev) => ({ ...prev, [agr.id]: e.target.value }))} placeholder="Optional review feedback..." className="h-9 flex-1 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs" />
+                            <div className="flex gap-2">
                             <button
                               type="button"
                               onClick={() => {
                                 setError("");
-                                void reviewDelivery(agr.id, { decision: "APPROVED" }).catch(
+                                void reviewDelivery(agr.id, { decision: "APPROVED", reviewNotes: reviewNotes[agr.id] }).catch(
                                   (err) =>
                                     setError(
                                       err instanceof Error
@@ -380,6 +384,7 @@ export default function IndividualClientWorkspace() {
                                 setError("");
                                 void reviewDelivery(agr.id, {
                                   decision: "REVISION_REQUESTED",
+                                  reviewNotes: reviewNotes[agr.id],
                                 }).catch((err) =>
                                   setError(
                                     err instanceof Error
@@ -392,6 +397,7 @@ export default function IndividualClientWorkspace() {
                             >
                               Request Revision
                             </button>
+                            </div>
                           </div>
                         )}
                       </div>
