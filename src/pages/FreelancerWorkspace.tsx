@@ -80,8 +80,8 @@ export default function FreelancerWorkspace() {
   const [deliveryMessages, setDeliveryMessages] = useState<Record<string, string>>({});
   const [deliveryUrls, setDeliveryUrls] = useState<Record<string, string>>({});
 
-  const [payoutCountry, setStripeCountry] = useState("KE");
-  const [payoutCurrency, setStripeCurrency] = useState("USD");
+  const [payoutCountry, setPayoutCountry] = useState("KE");
+  const [payoutCurrency, setPayoutCurrency] = useState("USD");
   const [payoneerEmail, setPayoneerEmail] = useState(currentUser?.email ?? "");
 
   useEffect(() => {
