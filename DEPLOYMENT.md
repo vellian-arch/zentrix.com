@@ -1,45 +1,41 @@
-# ZENTRIX production configuration
+# ZENTRIX production deployment
 
-## Persistent marketplace storage
+## PostgreSQL-backed persistent storage
 
-The application stores marketplace records and authentication secrets as JSON files. In production, these files must live on a persistent Render disk.
+The deployed Express application uses the PostgreSQL connection supplied through `DATABASE_URL`. A persistent Render disk is not required, so this works on Render Free compute.
 
-1. Open the Render service for `zentrix.com`.
-2. Open **Disk** and attach a persistent disk.
-3. Use `/var/data` as its mount path.
-4. In **Environment**, set:
+At startup the application:
+1. Connects to PostgreSQL and verifies the connection.
+2. Creates `zentrix_runtime_documents` if it does not already exist.
+3. Stores the marketplace state and authentication secrets in separate PostgreSQL JSONB documents.
+4. Starts the HTTP server only after database initialization succeeds.
 
-   `ZENTRIX_DATA_DIR=/var/data`
+The active Express application currently uses a compatibility JSONB document store so its existing prefixed IDs and marketplace workflows are preserved. This is deliberately separate from the original NestJS/Prisma relational tables; no existing tables are dropped, reset, or rewritten. A later migration can normalize the active application's records into relational models after its workflows have been verified.
 
-5. Save the environment change and deploy.
+A fresh runtime database starts with an empty marketplace (no fictional demo freelancers, companies, jobs, applications, hackathons, or sample payment records), plus a single Admin operator account. Set `ZENTRIX_ADMIN_EMAIL` and `ZENTRIX_ADMIN_PASSCODE` in Render Environment. If the Admin passcode is not configured, use the application's first-run Admin setup flow.
 
-The server migrates existing `data/zentrix-store.json`, `data/zentrix-auth.json`, or legacy temporary files into the mounted directory when the destination files do not already exist. It never overwrites an existing persistent file.
+The first-run payment modes are SANDBOX. Keep Stripe, PayPal and Payoneer in test mode until checkout, webhook signature verification, duplicate-event handling, completion approval, and automatic payout release have all passed end-to-end tests. ZENTRIX's commission remains fixed at 40%; the freelancer allocation remains 60%; the freelancer payout must remain held until completion and explicit client approval.
 
-The health endpoint `/api/health` reports `persistentStorageConfigured: true` when the environment variable is set. This flag confirms configuration, not the disk's backup status.
+**Run one Render instance for now.** The current compatibility store loads the JSONB document into process memory and persists complete state snapshots. It is durable across restarts and redeploys, but is not yet designed for multiple application instances writing concurrently.
 
-**Important production limit:** the current application store is a single JSON state file. A persistent disk protects it from redeploys, but it does not provide database transactions or safe multi-instance concurrent writes. Keep the service at one instance for now. Before enabling live money movement or scaling, migrate marketplace and payment state to PostgreSQL with transactional updates and idempotent payment records.
+The `/api/health` endpoint reports `databaseConfigured`, `databaseConnected`, and `storageProvider`. A production startup fails closed if `DATABASE_URL` is missing or PostgreSQL cannot be reached; it will not silently fall back to temporary local files.
+
+## Render environment
+
+In the Render service's **Environment** page, keep the existing protected `DATABASE_URL`. Also configure:
+
+- `APP_URL=https://zentrixopportunities.com`
+- `ZENTRIX_ADMIN_EMAIL`: the email address to display for the initial Admin operator.
+- `ZENTRIX_ADMIN_PASSCODE`: a strong operator passcode (8–128 characters).
+- `RESEND_API_KEY` and `EMAIL_FROM` for verification and password-reset email.
+- Payment gateway credentials only when required; keep provider modes in SANDBOX during verification.
+
+Do not paste secrets into GitHub or chat. Do not add `ZENTRIX_DATA_DIR` for Render Free.
 
 ## Transactional email
 
-ZENTRIX uses the Resend email API for email verification and password-reset links.
-
-1. Create a Resend account and verify the sending domain `zentrixopportunities.com`.
-2. Add the DNS records Resend provides to the domain's DNS zone.
-3. In Render **Environment**, configure:
-   - `RESEND_API_KEY`: the Resend API key.
-   - `EMAIL_FROM`: for example, `ZENTRIX <no-reply@zentrixopportunities.com>`.
-   - `EMAIL_REPLY_TO`: optional monitored support address.
-   - `APP_URL`: `https://zentrixopportunities.com`.
-4. Redeploy and check `/api/health` for `transactionalEmailConfigured: true`.
-
-New accounts remain unverified until a one-time email link is used. Marketplace actions requiring an authenticated role are blocked until verification. Verification links expire after 30 minutes; password-reset links expire after 15 minutes.
-
-Do not commit API keys or paste them into chat. Enter them only in Render's protected Environment settings.
+ZENTRIX uses the Resend API for email verification and password-reset links. Verify the sending domain and configure its DNS records before relying on production email delivery. Check `transactionalEmailConfigured` on `/api/health`.
 
 ## Automated validation
 
-The GitHub Actions workflow runs the following checks. The production build script also runs the TypeScript validation and API smoke tests before Vite, so Render's existing `npm install && npm run build` command performs the same checks during deployment:
-
-- `npm run lint` — TypeScript validation.
-- `npm test` — API smoke tests covering registration, email verification, password reset, role access, job visibility, proposal/profile privacy, hackathon participation, agreements and delivery approval.
-- `npm run build` — production Vite build.
+GitHub Actions runs TypeScript validation, API smoke tests against a temporary PostgreSQL service, and the production Vite build. The smoke tests verify that marketplace and authentication documents are written to PostgreSQL.
