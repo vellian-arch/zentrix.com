@@ -29,7 +29,6 @@ import {
   createOrResumePayoneerPayeeOnboarding,
   createPayPalOrder,
   dispatchPayoneerPayout,
-  dispatchPayPalPayout,
   getPaymentGatewayStatus,
   isPayoneerConfigured,
   isPayoneerWebhookConfigured,
@@ -2826,8 +2825,7 @@ function sanitizeStateForViewer(
 
   const gatewayStatus = getPaymentGatewayStatus(
     state.platformSettings.paypalMode,
-    state.platformSettings.payoneerMode,
-    state.platformSettings.
+    state.platformSettings.payoneerMode
   );
 
   if (!viewer) {
