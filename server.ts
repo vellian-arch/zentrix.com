@@ -2440,13 +2440,7 @@ async function executeAgreementPayout(
     return false;
   }
 
-  const freelancerAccount = state.users.find((user) => user.id === agr.freelancerId);
-  const destinationReady =
-    payoutDest.provider === "STRIPE"
-      ? Boolean(payoutDest.stripeAccountId)
-      : payoutDest.provider === "PAYPAL"
-        ? Boolean(payoutDest.paypalEmail || freelancerAccount?.email)
-        : Boolean(payoutDest.payoneerPayeeId);
+  const destinationReady = Boolean(payoutDest.payoneerPayeeId);
   if (!destinationReady) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((installment) => {
@@ -2455,12 +2449,7 @@ async function executeAgreementPayout(
     return false;
   }
 
-  const webhookReady =
-    payoutDest.provider === "STRIPE"
-      ? isStripeWebhookConfigured()
-      : payoutDest.provider === "PAYPAL"
-        ? isPayPalWebhookConfigured()
-        : isPayoneerConfigured() && isPayoneerWebhookConfigured();
+  const webhookReady = isPayoneerConfigured() && isPayoneerWebhookConfigured();
   if (!webhookReady) {
     agr.payoutStatus = "FAILED";
     agr.installments.forEach((installment) => {
@@ -2656,7 +2645,7 @@ async function executeHackathonWinnerPayouts(
       ? state.payoutAccounts.find(
           (p) => p.userId === winner.participantUserId && p.provider === "PAYONEER" && p.payoutsEnabled
         )
-      : state.payoutAccounts.find((p) => p.payoutsEnabled);
+      : undefined;
 
     const provider: PaymentProvider = "PAYONEER";
     const destinationLabel =
@@ -2667,7 +2656,7 @@ async function executeHackathonWinnerPayouts(
           ? `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
           : `Stripe Connect (${winner.teamName})`);
 
-    if (!participantRail && winner.participantUserId) {
+    if (!participantRail) {
       winner.payoutStatus = "HELD_NO_DESTINATION";
       allDispatched = false;
       continue;
@@ -6242,12 +6231,7 @@ async function startServer() {
       provider?: PaymentProvider;
       returnPath?: string;
     };
-    if (
-      provider !== undefined &&
-      provider !== "STRIPE" &&
-      provider !== "PAYPAL" &&
-      provider !== "PAYONEER"
-    ) {
+    if (provider !== undefined && provider !== "PAYPAL") {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
