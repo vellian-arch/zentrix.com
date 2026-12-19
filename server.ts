@@ -2215,10 +2215,10 @@ function applyAgreementInstallmentPayment(
     (sum, i) => sum + (i.processingFee || 0),
     0
   );
-  agr.freelancerNetPayout = Math.max(
-    0,
-    agr.freelancerGrossAmount - agr.reconciledFeeTotal
-  );
+  // The freelancer's agreed 60% is guaranteed in full. Payment-provider
+  // processing fees are absorbed by ZENTRIX's commission, not deducted from
+  // the freelancer's payout.
+  agr.freelancerNetPayout = agr.freelancerGrossAmount;
 
   if (stage === "UPFRONT_40" && agr.deliveryStatus === "NOT_STARTED") {
     agr.deliveryStatus = "IN_PROGRESS";
@@ -2245,8 +2245,8 @@ function applyAgreementInstallmentPayment(
 
   addNotification(
     state,
-    `${stage === "UPFRONT_40" ? "Kickoff" : "Completion"} payment received`,
-    `${agr.ownerName} funded $${installment.amount.toLocaleString()} via ${provider} (${txRef}).`,
+    `${stage === "UPFRONT_40" ? "ZENTRIX commission" : "Freelancer completion payment"} received`,
+    `${agr.ownerName} paid ${installment.amount.toLocaleString()} via ${provider} (${txRef}); ${stage === "UPFRONT_40" ? "this is ZENTRIX's platform commission and does not pay the freelancer." : "this is the freelancer's 60% completion payment, payable only after delivery approval."}`,
     "PAYMENT",
     getAgreementNotificationRecipients(state, agr)
   );
@@ -2323,8 +2323,9 @@ async function executeAgreementPayout(
   );
 
   // No early, partial, admin-forced, or milestone payout is permitted.
-  // Both client funding milestones and the latest submitted deliverable
-  // must be confirmed before the full freelancer share can be dispatched.
+  // ZENTRIX's 40% commission and the freelancer's 60% completion payment
+  // must both be captured, and the latest deliverable explicitly approved,
+  // before the freelancer's full share can be dispatched.
   if (
     agr.payoutStatus === "DISPATCHED" ||
     hasOpenDispute ||
@@ -4382,8 +4383,10 @@ async function startServer() {
           const session = await createStripeCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
-            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX platform commission" : "Freelancer completion payment"})`,
+            description: stage === "UPFRONT_40"
+              ? "ZENTRIX's 40% platform commission. This payment is retained by ZENTRIX and is not a freelancer advance."
+              : `Final 60% freelancer payment for ${agr.freelancerName}, due only after the client approves completed delivery.`
             successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
             metadata: {
