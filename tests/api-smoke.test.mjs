@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
+import { SMTPServer } from "smtp-server";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,22 +10,30 @@ import test from "node:test";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tempRoot = await mkdtemp(path.join(tmpdir(), "zentrix-api-smoke-"));
 const sentEmails = [];
-const emailServer = createServer((request, response) => {
-  let rawBody = "";
-  request.setEncoding("utf8");
-  request.on("data", (chunk) => (rawBody += chunk));
-  request.on("end", () => {
-    if (request.method !== "POST" || request.url !== "/emails") {
-      response.writeHead(404).end();
+const emailServer = new SMTPServer({
+  authOptional: false,
+  disabledCommands: ["STARTTLS"],
+  onAuth(auth, _session, callback) {
+    if (auth.username === "smoke-user" && auth.password === "smoke-password") {
+      callback(null, { user: auth.username });
       return;
     }
-    sentEmails.push(JSON.parse(rawBody));
-    response.writeHead(200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify({ id: "email_smoke_test" }));
-  });
+    callback(new Error("Invalid smoke-test SMTP credentials"));
+  },
+  onData(stream, _session, callback) {
+    let rawMessage = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => (rawMessage += chunk));
+    stream.on("end", () => {
+      sentEmails.push(rawMessage);
+      callback(null, "Smoke-test message accepted");
+    });
+  },
 });
-await new Promise((resolve) => emailServer.listen(0, "127.0.0.1", resolve));
-const emailPort = emailServer.address().port;
+await new Promise((resolve, reject) => {
+  emailServer.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve());
+});
+const emailPort = emailServer.server.address().port;
 const port = 32000 + Math.floor(Math.random() * 20000);
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(
@@ -44,9 +52,11 @@ const server = spawn(
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
       ZENTRIX_ADMIN_PASSCODE: "", // Keep production admin credentials out of the isolated smoke-test server.
-      RESEND_API_KEY: "test_resend_key",
+      SES_SMTP_HOST: "127.0.0.1",
+      SES_SMTP_PORT: String(emailPort),
+      SES_SMTP_USER: "smoke-user",
+      SES_SMTP_PASSWORD: "smoke-password",
       EMAIL_FROM: "ZENTRIX Test <no-reply@zentrix.test>",
-      RESEND_API_BASE_URL: `http://127.0.0.1:${emailPort}/emails`,
     },
     stdio: ["ignore", "pipe", "pipe"],
   }
@@ -93,10 +103,10 @@ async function waitForServer() {
 
 function emailTokenFor(recipient, subject) {
   const message = sentEmails.find(
-    (email) => email.subject === subject && email.to?.includes(recipient)
+    (email) => email.includes(subject) && email.toLowerCase().includes(recipient.toLowerCase())
   );
   assert.ok(message, `Expected transactional email "${subject}" for ${recipient}`);
-  const match = message.html.match(/token=([a-f0-9]{64})/);
+  const match = message.match(/token=([a-f0-9]{64})/);
   assert.ok(match, "Email must contain a 64-character one-time token.");
   return match[1];
 }
