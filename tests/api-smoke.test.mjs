@@ -527,15 +527,35 @@ test(
       });
       assert.equal(loginAfterReset.response.status, 200);
 
-      const persistedStore = JSON.parse(
-        await readFile(path.join(tempRoot, "data", "zentrix-store.json"), "utf8")
-      );
-      assert.ok(persistedStore.users.some((user) => user.email === "freelancer-smoke@example.test"));
-      const persistedAuth = await readFile(
-        path.join(tempRoot, "data", "zentrix-auth.json"),
-        "utf8"
-      );
-      assert.ok(persistedAuth.length > 0);
+      if (process.env.DATABASE_URL) {
+        const { Pool } = await import("pg");
+        const database = new Pool({ connectionString: process.env.DATABASE_URL });
+        try {
+          const stateResult = await database.query(
+            "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'marketplace'"
+          );
+          assert.equal(stateResult.rows.length, 1);
+          const persistedStore = stateResult.rows[0].payload;
+          assert.ok(persistedStore.users.some((user) => user.email === "freelancer-smoke@example.test"));
+          const authResult = await database.query(
+            "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'authentication'"
+          );
+          assert.equal(authResult.rows.length, 1);
+          assert.ok(Object.keys(authResult.rows[0].payload.userPasswordHashes).length > 0);
+        } finally {
+          await database.end();
+        }
+      } else {
+        const persistedStore = JSON.parse(
+          await readFile(path.join(tempRoot, "data", "zentrix-store.json"), "utf8")
+        );
+        assert.ok(persistedStore.users.some((user) => user.email === "freelancer-smoke@example.test"));
+        const persistedAuth = await readFile(
+          path.join(tempRoot, "data", "zentrix-auth.json"),
+          "utf8"
+        );
+        assert.ok(persistedAuth.length > 0);
+      }
     } finally {
       server.kill("SIGTERM");
       await new Promise((resolve) => {

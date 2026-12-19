@@ -2,7 +2,7 @@ name: ZENTRIX CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/postgres-persistence]
   pull_request:
     branches: [main]
 
@@ -11,9 +11,26 @@ permissions:
 
 jobs:
   validate:
-    name: Type check and production build
+    name: PostgreSQL integration and production build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zentrix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zentrix_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/zentrix_test
+      ZENTRIX_ADMIN_EMAIL: admin-smoke@example.test
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -26,11 +43,5 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: TypeScript validation
-        run: npm run lint
-
-      - name: API smoke tests
-        run: npm test
-
-      - name: Production build
+      - name: Type check, PostgreSQL API smoke tests and production build
         run: npm run build
