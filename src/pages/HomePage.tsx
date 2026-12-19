@@ -31,7 +31,7 @@ const COMMUNITY_VOICES = [
     role: "Principal Systems Engineer · Freelancer",
     avatar: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
     quote:
-      "Every delivery version is logged against the scope before final approval, and approved freelancer payouts are sent through Payoneer with clear fee reconciliation.",
+      "Every delivery version is logged against the scope before final approval, and approved freelancer payouts are sent through Payoneer after the client approves completed work.",
     metric: "100% milestone clarity",
   },
   {
@@ -151,8 +151,8 @@ export default function HomePage() {
                   Interactive Milestone Calculator
                 </p>
                 <p className="mt-1 font-display text-xl font-semibold text-white">
-                  Transparent <span className="text-[#D8F04A]">40%</span> /{" "}
-                  <span className="text-[#FF7138]">60%</span> settlement before kickoff
+                  Clear <span className="text-[#D8F04A]">40%</span> /{" "}
+                  <span className="text-[#FF7138]">60%</span> project payment milestones
                 </p>
               </div>
             </div>
@@ -310,7 +310,7 @@ export default function HomePage() {
                   Company Hiring & Checkout Console
                 </h3>
                 <p className="mt-2.5 text-sm leading-6 text-[#59617F]">
-                  Publish engineering roles, move candidates across hiring stages, confirm two-party scopes, and collect the 40% platform commission at kickoff and the remaining 60% after client approval through PayPal.
+                  Publish engineering roles, move candidates across hiring stages, confirm project scopes, collect the 40% kickoff payment through PayPal, and request the remaining 60% after approved delivery.
                 </p>
               </div>
               <Link
@@ -376,7 +376,7 @@ export default function HomePage() {
                   Individual Client
                 </h3>
                 <p className="mt-2.5 text-sm leading-6 text-[#59617F]">
-                  Commission scoped builds, review versioned artifacts, and fund milestones with clear fee visibility.
+                  Define your project scope, review versioned deliverables, and make milestone payments with clear approval steps.
                 </p>
               </div>
               <Link
