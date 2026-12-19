@@ -4794,7 +4794,7 @@ async function startServer() {
         state.webhookEvents.unshift({
           id: `wh_${crypto.randomBytes(3).toString("hex")}`,
           provider:
-            agr.installments.find((i) => i.provider)?.provider ?? "",
+            agr.installments.find((i) => i.provider)?.provider ?? "PAYPAL",
           eventType: "charge.refunded",
           agreementId: agr.id,
           referenceId: `re_${crypto.randomBytes(4).toString("hex")}`,
