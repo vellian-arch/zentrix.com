@@ -2611,11 +2611,7 @@ async function executeHackathonWinnerPayouts(
     const provider: PaymentProvider = "PAYONEER";
     const destinationLabel =
       participantRail?.recipientLabel ??
-      (provider === "PAYPAL"
-        ? `PayPal (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
-        : provider === "PAYONEER"
-          ? `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
-          : ` (${winner.teamName})`);
+      `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`;
 
     if (!participantRail) {
       winner.payoutStatus = "HELD_NO_DESTINATION";
