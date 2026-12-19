@@ -278,7 +278,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
     if (
       paymentState === "success" &&
-      (provider === "STRIPE" || provider === "PAYPAL" || provider === "PAYONEER")
+      provider === "PAYPAL"
     ) {
       const clearUrl = () => {
         window.history.replaceState(
@@ -287,15 +287,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           `${window.location.pathname}${window.location.hash}`
         );
       };
-      if (provider === "STRIPE" && sessionId) {
-        clearUrl();
-        void authedJson("/api/payments/confirm", {
-          method: "POST",
-          body: JSON.stringify({ provider: "STRIPE", sessionId }),
-        })
-          .then(() => refresh())
-          .catch(() => {});
-      } else if (provider === "PAYPAL" && paypalToken) {
+      if (provider === "PAYPAL" && paypalToken) {
         clearUrl();
         void authedJson("/api/payments/confirm", {
           method: "POST",
