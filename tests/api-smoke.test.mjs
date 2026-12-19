@@ -93,14 +93,15 @@ async function waitForServer() {
 }
 
 async function emailTokenFor(recipient, subject) {
-  const message = sentEmails.find(
-    (email) =>
-      email.toLowerCase().includes(recipient.toLowerCase()) &&
-      email.toLowerCase().includes(subject.toLowerCase())
+  const message = sentEmails.find((email) =>
+    email.Destination?.ToAddresses?.some((address) => address.toLowerCase() === recipient.toLowerCase()) &&
+    email.Content?.Simple?.Subject?.Data?.toLowerCase() === subject.toLowerCase()
   );
   assert.ok(message, `Expected transactional email "${subject}" for ${recipient}`);
-  const parsed = await simpleParser(message);
-  const searchableContent = [parsed.text, parsed.html].filter(Boolean).join("\\n");
+  const searchableContent = [
+    message.Content.Simple.Body?.Text?.Data,
+    message.Content.Simple.Body?.Html?.Data,
+  ].filter(Boolean).join("\\n");
   const match = searchableContent.match(/token=([a-f0-9]{64})/i);
   assert.ok(match, "Email must contain a 64-character one-time token.");
   return match[1];
