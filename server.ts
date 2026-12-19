@@ -3136,6 +3136,33 @@ async function startServer() {
             await saveStore(state);
           }
         }
+      } else if (event.type === "transfer.created" || event.type === "transfer.failed") {
+        const transfer = event.data.object as {
+          id?: string;
+          amount?: number;
+          currency?: string;
+          metadata?: Record<string, string>;
+        };
+        const agreementId = transfer.metadata?.agreementId;
+        const agr = agreementId
+          ? state.agreements.find((item) => item.id === agreementId)
+          : undefined;
+        if (
+          agr &&
+          transfer.id &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "STRIPE",
+            transfer.id,
+            event.id,
+            event.type === "transfer.created" ? "SUCCEEDED" : "FAILED",
+            transfer.amount === undefined ? undefined : transfer.amount / 100,
+            transfer.currency
+          )
+        ) {
+          await saveStore(state);
+        }
       } else if (event.type === "account.updated") {
         const acct = event.data.object as { id?: string; payouts_enabled?: boolean };
         if (acct.id) {
@@ -3192,16 +3219,57 @@ async function startServer() {
       }
 
       const payload = (req.body ?? {}) as {
+        id?: string;
         event_type?: string;
         resource?: {
           id?: string;
           custom_id?: string;
+          payout_batch_id?: string;
+          batch_id?: string;
+          batch_header?: { payout_batch_id?: string };
           purchase_units?: { custom_id?: string }[];
         };
       };
 
       const eventType = payload.event_type || "";
       if (
+        eventType === "PAYMENT.PAYOUTSBATCH.SUCCESS" ||
+        eventType === "PAYMENT.PAYOUTS-ITEM.SUCCEEDED" ||
+        eventType === "PAYMENT.PAYOUTS-ITEM.FAILED" ||
+        eventType === "PAYMENT.PAYOUTSBATCH.DENIED"
+      ) {
+        const resource = payload.resource;
+        const payoutBatchId = String(
+          resource?.payout_batch_id ||
+            resource?.batch_id ||
+            resource?.batch_header?.payout_batch_id ||
+            ""
+        );
+        const agr = payoutBatchId
+          ? state.agreements.find(
+              (item) =>
+                item.payoutStatus === "PENDING" &&
+                item.payoutReference === payoutBatchId
+            )
+          : undefined;
+        const succeeded =
+          eventType === "PAYMENT.PAYOUTSBATCH.SUCCESS" ||
+          eventType === "PAYMENT.PAYOUTS-ITEM.SUCCEEDED";
+        if (
+          agr &&
+          payload.id &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "PAYPAL",
+            payoutBatchId,
+            payload.id,
+            succeeded ? "SUCCEEDED" : "FAILED"
+          )
+        ) {
+          await saveStore(state);
+        }
+      } else if (
         eventType === "CHECKOUT.ORDER.APPROVED" ||
         eventType === "PAYMENT.CAPTURE.COMPLETED"
       ) {
@@ -3249,11 +3317,15 @@ async function startServer() {
       }
 
       let payload: {
+        id?: string;
         event_type?: string;
         event?: string;
         data?: {
           id?: string;
+          payout_id?: string;
           transaction_id?: string;
+          client_reference_id?: string;
+          reference_id?: string;
           payee_id?: string;
           status?: string;
           metadata?: Record<string, string>;
@@ -3274,7 +3346,41 @@ async function startServer() {
         data.transaction_id || data.id || `PAYO_${crypto.randomBytes(4).toString("hex")}`
       );
 
+      const payoutReference = String(data.payout_id || data.id || data.transaction_id || "");
+      const payoutStatus = String(data.status || "").toUpperCase();
       if (
+        payoutReference &&
+        (eventType.includes("PAYOUT") || eventType.includes("TRANSFER")) &&
+        (payoutStatus === "COMPLETED" ||
+          payoutStatus === "SUCCESS" ||
+          payoutStatus === "SUCCEEDED" ||
+          payoutStatus === "PAID" ||
+          payoutStatus === "FAILED" ||
+          payoutStatus === "REJECTED" ||
+          payoutStatus === "CANCELLED")
+      ) {
+        const agr = state.agreements.find(
+          (item) =>
+            item.payoutStatus === "PENDING" &&
+            item.payoutReference === payoutReference
+        );
+        if (
+          agr &&
+          payload.id &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "PAYONEER",
+            payoutReference,
+            payload.id,
+            ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
+              ? "SUCCEEDED"
+              : "FAILED"
+          )
+        ) {
+          await saveStore(state);
+        }
+      } else if (
         eventType === "CHECKOUT.COMPLETED" ||
         eventType === "PAYMENT.CHARGED" ||
         eventType === "PAYMENT.SUCCEEDED"
