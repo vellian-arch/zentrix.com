@@ -48,7 +48,6 @@ export default function FreelancerWorkspace() {
     openDispute,
   } = useMarketplace();
   const [disputeTarget, setDisputeTarget] = useState<ProjectAgreement | null>(null);
-  const [stripeOnboardingUrl, setStripeOnboardingUrl] = useState("");
   const [payoneerOnboardingUrl, setPayoneerOnboardingUrl] = useState("");
 
   const path = location.pathname;
@@ -81,9 +80,8 @@ export default function FreelancerWorkspace() {
   const [deliveryMessages, setDeliveryMessages] = useState<Record<string, string>>({});
   const [deliveryUrls, setDeliveryUrls] = useState<Record<string, string>>({});
 
-  const [stripeCountry, setStripeCountry] = useState("DE");
-  const [stripeCurrency, setStripeCurrency] = useState("USD");
-  const [paypalEmail, setPaypalEmail] = useState(currentUser?.email ?? "");
+  const [payoutCountry, setStripeCountry] = useState("KE");
+  const [payoutCurrency, setStripeCurrency] = useState("USD");
   const [payoneerEmail, setPayoneerEmail] = useState(currentUser?.email ?? "");
 
   useEffect(() => {
@@ -1021,131 +1019,7 @@ export default function FreelancerWorkspace() {
             </p>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setError("");
-                setNotice("");
-                setStripeOnboardingUrl("");
-                try {
-                  const res = await connectPayoutAccount({
-                    provider: "STRIPE",
-                    country: stripeCountry,
-                    currency: stripeCurrency,
-                  });
-                  if (res.onboardingUrl) {
-                    setStripeOnboardingUrl(res.onboardingUrl);
-                    setNotice(
-                      "Stripe Express account initialized. Complete verification via the onboarding link below to enable live transfers."
-                    );
-                  } else {
-                    setNotice("Stripe Connect payout account connected.");
-                  }
-                } catch (err) {
-                  setError(
-                    err instanceof Error ? err.message : "Could not connect Stripe account"
-                  );
-                }
-              }}
-              className="rounded-xl border border-[#DCE5F5] bg-white p-6 space-y-4"
-            >
-              <h2 className="font-display text-lg font-bold text-[#1C2459]">
-                Stripe Connect
-              </h2>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[#1C2459]">
-                    Country Code
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={2}
-                    value={stripeCountry}
-                    onChange={(e) => setStripeCountry(e.target.value)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#1C2459]">
-                    Currency
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={3}
-                    value={stripeCurrency}
-                    onChange={(e) => setStripeCurrency(e.target.value)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm uppercase"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                className="rounded-lg bg-[#1C2459] px-4 py-2.5 text-xs font-semibold text-white"
-              >
-                Save Stripe Connect Destination
-              </button>
-              {safeExternalHref(stripeOnboardingUrl) && (
-                <div className="rounded-lg border border-[#DCE5F5] bg-[#EAF6FF] p-3 text-xs">
-                  <p className="font-semibold text-[#1C2459]">
-                    Stripe Express Verification Required
-                  </p>
-                  <a
-                    href={safeExternalHref(stripeOnboardingUrl)!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#FF7138] px-3.5 py-2 font-bold text-[#1C2459]"
-                  >
-                    <span>Complete Stripe Connect Onboarding</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </div>
-              )}
-            </form>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setError("");
-                setNotice("");
-                try {
-                  await connectPayoutAccount({
-                    provider: "PAYPAL",
-                    recipientEmail: paypalEmail,
-                    currency: stripeCurrency,
-                  });
-                  setNotice("PayPal payout destination saved.");
-                } catch (err) {
-                  setError(
-                    err instanceof Error ? err.message : "Could not connect PayPal email"
-                  );
-                }
-              }}
-              className="rounded-xl border border-[#DCE5F5] bg-white p-6 space-y-4"
-            >
-              <h2 className="font-display text-lg font-bold text-[#1C2459]">
-                PayPal Payouts
-              </h2>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2459]">
-                  Verified PayPal Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={paypalEmail}
-                  onChange={(e) => setPaypalEmail(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="rounded-lg bg-[#6757C8] px-4 py-2.5 text-xs font-semibold text-white"
-              >
-                Connect PayPal Email
-              </button>
-            </form>
-
+          <div className="grid gap-6 lg:grid-cols-1">
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1156,8 +1030,8 @@ export default function FreelancerWorkspace() {
                   const res = await connectPayoutAccount({
                     provider: "PAYONEER",
                     recipientEmail: payoneerEmail,
-                    country: stripeCountry,
-                    currency: stripeCurrency,
+                    country: payoutCountry,
+                    currency: payoutCurrency,
                   });
                   if (res.onboardingUrl) {
                     setPayoneerOnboardingUrl(res.onboardingUrl);
