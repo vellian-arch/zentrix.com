@@ -278,54 +278,6 @@ export async function capturePayPalOrder(params: {
   };
 }
 
-export async function dispatchPayPalPayout(params: {
-  recipientEmail: string;
-  amountUsd: number;
-  currency: string;
-  note: string;
-  referenceKey: string;
-  settingMode?: "SANDBOX" | "LIVE";
-}): Promise<{ batchId: string }> {
-  const { token, baseUrl } = await authenticatePayPal(params.settingMode);
-  const senderBatchId = `zen_${params.referenceKey}`.slice(0, 30);
-  const res = await fetch(`${baseUrl}/v1/payments/payouts`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender_batch_header: {
-        sender_batch_id: senderBatchId,
-        email_subject: "ZENTRIX Automated Milestone Payout",
-        email_message: params.note.slice(0, 200),
-      },
-      items: [
-        {
-          recipient_type: "EMAIL",
-          amount: {
-            value: params.amountUsd.toFixed(2),
-            currency: (params.currency || "USD").toUpperCase(),
-          },
-          note: params.note.slice(0, 200),
-          sender_item_id: `${params.referenceKey}_item`.slice(0, 30),
-          receiver: params.recipientEmail,
-        },
-      ],
-    }),
-  });
-
-  const json = (await res.json()) as {
-    batch_header?: { payout_batch_id?: string };
-    message?: string;
-    name?: string;
-  };
-  if (!res.ok || !json.batch_header?.payout_batch_id) {
-    throw new Error(json.message || json.name || "PayPal Payouts API request failed.");
-  }
-  return { batchId: json.batch_header.payout_batch_id };
-}
-
 export async function verifyPayPalWebhookSignature(params: {
   headers: express.Request["headers"];
   webhookEvent: unknown;
