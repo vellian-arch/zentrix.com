@@ -30,6 +30,7 @@ import {
   createPayPalOrder,
   dispatchPayoneerPayout,
   getPaymentGatewayStatus,
+  getPayPalOrderCustomId,
   isPayoneerConfigured,
   isPayoneerWebhookConfigured,
   isPayPalConfigured,
@@ -3143,6 +3144,9 @@ async function startServer() {
         resource?: {
           id?: string;
           custom_id?: string;
+          supplementary_data?: {
+            related_ids?: { order_id?: string };
+          };
           payout_batch_id?: string;
           batch_id?: string;
           sender_batch_id?: string;
@@ -3206,7 +3210,28 @@ async function startServer() {
         };
         const providerEventId = String(payload.id || "");
         const txRef = String(resource?.id || "");
-        const customId = String(resource?.custom_id || "");
+        let customId = String(
+          resource?.custom_id ||
+            (resource as typeof resource & { purchase_units?: { custom_id?: string }[] })
+              ?.purchase_units?.find((unit) => unit.custom_id)?.custom_id ||
+            ""
+        );
+        const relatedOrderId = String(
+          resource?.supplementary_data?.related_ids?.order_id || ""
+        );
+        if (!customId && relatedOrderId) {
+          try {
+            customId = await getPayPalOrderCustomId({
+              orderId: relatedOrderId,
+              settingMode: state.platformSettings.paypalMode,
+            });
+          } catch (error) {
+            console.error(
+              "Could not resolve PayPal order metadata for completed capture webhook:",
+              error
+            );
+          }
+        }
         const amount = Number(resource?.amount?.value);
         const currency = String(resource?.amount?.currency_code || "").toUpperCase();
         const duplicateEvent = providerEventId &&
