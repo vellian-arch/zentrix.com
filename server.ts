@@ -2218,10 +2218,7 @@ function applyAgreementInstallmentPayment(
     state.webhookEvents.unshift({
       id: `wh_${crypto.randomBytes(3).toString("hex")}`,
       provider,
-      eventType:
-        provider === "PAYONEER"
-            ? "PAYONEER.CHECKOUT.COMPLETED"
-            : "PAYMENT.CAPTURE.COMPLETED",
+      eventType: "PAYMENT.CAPTURE.COMPLETED",
       agreementId: agr.id,
       referenceId: txRef,
       amount: installment.amount,
@@ -2269,10 +2266,7 @@ function applyHackathonFunding(
     state.webhookEvents.unshift({
       id: `wh_${crypto.randomBytes(3).toString("hex")}`,
       provider,
-      eventType:
-        provider === "PAYONEER"
-            ? "PAYONEER.CHECKOUT.COMPLETED"
-            : "PAYMENT.CAPTURE.COMPLETED",
+      eventType: "PAYMENT.CAPTURE.COMPLETED",
       agreementId: hack.id,
       referenceId: txRef,
       amount: hack.prizePool,
@@ -4496,92 +4490,6 @@ async function startServer() {
       return;
     }
 
-    if (provider === "PAYONEER") {
-      if (!isPayoneerConfigured()) {
-        res.status(400).json({ message: "Payoneer live credentials are not configured." });
-        return;
-      }
-      if (!sessionId || typeof sessionId !== "string" || sessionId.trim().length < 4) {
-        res.status(400).json({ message: "Valid Payoneer checkout session ID is required." });
-        return;
-      }
-      let checkout;
-      try {
-        checkout = await retrievePayoneerCheckoutSession({
-          sessionId: sessionId.trim(),
-          settingMode: state.platformSettings.payoneerMode,
-        });
-      } catch (err) {
-        res.status(502).json({
-          message:
-            err instanceof Error ? err.message : "Could not verify Payoneer session.",
-        });
-        return;
-      }
-      if (!checkout.paid) {
-        res.status(402).json({
-          message:
-            "Payoneer checkout has not completed payment yet. Complete checkout first.",
-        });
-        return;
-      }
-      const meta = checkout.metadata;
-      if (
-        meta.kind === "AGREEMENT" &&
-        meta.agreementId &&
-        (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
-      ) {
-        const agr = state.agreements.find((a) => a.id === meta.agreementId);
-        if (!agr) {
-          res.status(404).json({ message: "Agreement not found." });
-          return;
-        }
-        if (!isAgreementClientOwner(user, agr)) {
-          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
-          return;
-        }
-        applyAgreementInstallmentPayment(
-          state,
-          agr,
-          meta.stage,
-          "PAYONEER",
-          checkout.transactionRef
-        );
-        await executeAgreementPayout(state, agr);
-        await saveStore(state);
-        res.json({
-          referenceId: checkout.transactionRef,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      }
-      if (meta.kind === "HACKATHON" && meta.hackathonId) {
-        const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
-        if (!hack) {
-          res.status(404).json({ message: "Hackathon not found." });
-          return;
-        }
-        if (
-          user.role === "COMPANY" &&
-          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-        ) {
-          res.status(403).json({
-            message: "Only the sponsoring organization can confirm this deposit.",
-          });
-          return;
-        }
-        applyHackathonFunding(state, hack, "PAYONEER", checkout.transactionRef);
-        await saveStore(state);
-        res.json({
-          referenceId: checkout.transactionRef,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      }
-      res.status(400).json({ message: "Unrecognized Payoneer session metadata." });
-      return;
-    }
-
     res.status(400).json({ message: "Unsupported payment provider." });
   });
 
@@ -5787,49 +5695,6 @@ async function startServer() {
         res.status(503).json({
           message:
             "PayPal live checkout is active, but PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are not configured in server Secrets. Add them in AI Studio Secrets or switch PayPal to Sandbox in /admin.",
-        });
-        return;
-      }
-    }
-
-    if (chosenProvider === "PAYONEER") {
-      if (isPayoneerConfigured()) {
-        try {
-          const checkout = await createPayoneerCheckoutSession({
-            amountUsd: hack.prizePool,
-            currency: hack.currency,
-            title: `Hackathon Escrow: ${hack.title}`,
-            description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
-            referenceId: `hack_${hack.id}_${crypto.randomBytes(3).toString("hex")}`,
-            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
-            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
-            notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
-            metadata: {
-              kind: "HACKATHON",
-              hackathonId: hack.id,
-              payerUserId: user.id,
-            },
-            settingMode: state.platformSettings.payoneerMode,
-          });
-          res.json({
-            mode: "LIVE_CHECKOUT",
-            checkoutUrl: checkout.checkoutUrl,
-            referenceId: checkout.sessionId,
-            hackathon: sanitizeHackathonForViewer(hack, user),
-          });
-          return;
-        } catch (err) {
-          res.status(502).json({
-            message:
-              err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
-          });
-          return;
-        }
-      }
-      if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
-        res.status(503).json({
-          message:
-            "Payoneer live checkout is active, but PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID are not configured in server Secrets. Add them in AI Studio Secrets or switch Payoneer to Sandbox in /admin.",
         });
         return;
       }
