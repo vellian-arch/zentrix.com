@@ -138,7 +138,7 @@ export default function IndividualClientWorkspace() {
             Client Project Workspace
           </h1>
           <p className="mt-1.5 text-sm text-[#59617F]">
-            Manage technical projects with ZENTRIX commission paid at kickoff and the freelancer paid only after approved delivery.
+            Manage technical projects with a 40% upfront payment to ZENTRIX and the freelancer paid only after approved delivery.
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-[#DCE5F5] bg-[#1C2459]">
@@ -275,7 +275,7 @@ export default function IndividualClientWorkspace() {
                 <div className="mt-5 grid gap-4 md:grid-cols-2">
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
                     <p className="text-xs font-semibold text-[#1C2459]">
-                      ZENTRIX commission · 40% (${agr.upfrontAmount.toLocaleString()})
+                      Upfront payment to ZENTRIX · 40% (${agr.upfrontAmount.toLocaleString()})
                     </p>
                     {upfront?.paidAt ? (
                       <p className="mt-2 text-xs font-semibold text-[#16A34A]">
@@ -291,7 +291,7 @@ export default function IndividualClientWorkspace() {
                         className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C2459] px-3.5 text-xs font-semibold text-white disabled:opacity-45"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
-                        <span>Pay ZENTRIX commission</span>
+                        <span>Pay 40% upfront</span>
                       </button>
                     )}
                   </div>
