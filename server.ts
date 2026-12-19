@@ -3399,7 +3399,7 @@ async function startServer() {
       const providerEventId = String(payload.id || data.event_id || `${eventType}:${payoutReference}:${data.status || ""}`);
       const payoutStatus = String(data.status || "").toUpperCase();
       if (
-        payoutReference &&
+        (payoutReference || payoutAttemptReference) &&
         (eventType.includes("PAYOUT") || eventType.includes("TRANSFER")) &&
         (payoutStatus === "COMPLETED" ||
           payoutStatus === "SUCCESS" ||
@@ -3422,7 +3422,7 @@ async function startServer() {
             state,
             agr,
             "PAYONEER",
-            payoutReference,
+            payoutReference || payoutAttemptReference,
             providerEventId,
             ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
               ? "SUCCEEDED"
