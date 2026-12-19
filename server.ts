@@ -2148,7 +2148,7 @@ function getHackathonNotificationRecipients(
     ...hackathon.entries
       .map((entry) => entry.participantUserId)
       .filter((id): id is string => Boolean(id)),
-  ];
+  ].filter((id): id is string => Boolean(id));
 }
 
 function getJobOwnerNotificationRecipients(
