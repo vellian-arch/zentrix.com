@@ -19,6 +19,10 @@ export function isPayPalConfigured(): boolean {
   return Boolean(envTrim("PAYPAL_CLIENT_ID") && envTrim("PAYPAL_CLIENT_SECRET"));
 }
 
+export function isPayPalWebhookConfigured(): boolean {
+  return Boolean(isPayPalConfigured() && envTrim("PAYPAL_WEBHOOK_ID"));
+}
+
 let cachedPayPalEnv: { credsHash: string; env: "sandbox" | "live" } | null = null;
 
 function currentPayPalCredsHash(): string {
@@ -77,7 +81,7 @@ export function getPaymentGatewayStatus(
     stripeWebhookConfigured: isStripeWebhookConfigured(),
     stripeEnvironment: resolveStripeEnv(stripeSettingMode),
     paypalConfigured: isPayPalConfigured(),
-    paypalWebhookConfigured: Boolean(isPayPalConfigured() && envTrim("PAYPAL_WEBHOOK_ID")),
+    paypalWebhookConfigured: isPayPalWebhookConfigured(),
     paypalEnvironment: resolvePayPalEnv(paypalSettingMode),
     payoneerConfigured: isPayoneerConfigured(),
     payoneerWebhookConfigured: isPayoneerWebhookConfigured(),
@@ -246,16 +250,20 @@ export async function dispatchStripeTransfer(params: {
   destinationAccountId: string;
   transferGroup: string;
   metadata: Record<string, string>;
+  idempotencyKey: string;
 }): Promise<{ transferId: string }> {
   const stripe = getStripeClient();
   const amountCents = Math.max(100, Math.round(params.amountUsd * 100));
-  const transfer = await stripe.transfers.create({
-    amount: amountCents,
-    currency: (params.currency || "USD").toLowerCase(),
-    destination: params.destinationAccountId,
-    transfer_group: params.transferGroup,
-    metadata: params.metadata,
-  });
+  const transfer = await stripe.transfers.create(
+    {
+      amount: amountCents,
+      currency: (params.currency || "USD").toLowerCase(),
+      destination: params.destinationAccountId,
+      transfer_group: params.transferGroup,
+      metadata: params.metadata,
+    },
+    { idempotencyKey: params.idempotencyKey }
+  );
   return { transferId: transfer.id };
 }
 
@@ -448,7 +456,7 @@ export async function dispatchPayPalPayout(params: {
   settingMode?: "SANDBOX" | "LIVE";
 }): Promise<{ batchId: string }> {
   const { token, baseUrl } = await authenticatePayPal(params.settingMode);
-  const senderBatchId = `zen_${params.referenceKey}_${crypto.randomBytes(3).toString("hex")}`;
+  const senderBatchId = `zen_${params.referenceKey}`.slice(0, 30);
   const res = await fetch(`${baseUrl}/v1/payments/payouts`, {
     method: "POST",
     headers: {
@@ -469,7 +477,7 @@ export async function dispatchPayPalPayout(params: {
             currency: (params.currency || "USD").toUpperCase(),
           },
           note: params.note.slice(0, 200),
-          sender_item_id: `${params.referenceKey}_${Date.now()}`,
+          sender_item_id: `${params.referenceKey}_item`.slice(0, 30),
           receiver: params.recipientEmail,
         },
       ],

@@ -347,10 +347,10 @@ export default function FreelancerWorkspace() {
                     </div>
                     <div className="text-right">
                       <p className="font-mono text-sm font-semibold tabular-nums text-[#1C2459]">
-                        ${agr.freelancerGrossAmount.toLocaleString()} payout
+                        ${agr.freelancerGrossAmount.toLocaleString()} payable after approval
                       </p>
                       <p className="text-xs text-[#59617F]">
-                        {agr.installments[0]?.paidAt ? "Kickoff funding confirmed" : "Awaiting client kickoff funding"}
+                        {agr.installments[0]?.paidAt ? "ZENTRIX's 40% commission received" : "ZENTRIX commission awaiting client payment"}
                       </p>
                     </div>
                   </div>
@@ -856,7 +856,7 @@ export default function FreelancerWorkspace() {
                       ${agr.freelancerGrossAmount.toLocaleString()} {agr.currency}
                     </p>
                     <p className="text-xs text-[#59617F] tabular-nums">
-                      Contracted payout · Escrow protected
+                      Your full 60% share · payable after client approval
                     </p>
                     {agr.status !== "DISPUTED" && agr.status !== "REFUNDED" && (
                       <button
@@ -874,24 +874,26 @@ export default function FreelancerWorkspace() {
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4 text-xs">
                     <p className="font-semibold text-[#1C2459]">
-                      Kickoff funding
+                      ZENTRIX platform commission
                     </p>
                     <p className="mt-1 text-[#59617F]">
                       {upfront?.paidAt
-                        ? `Client kickoff funding confirmed via ${upfront.provider} on ${upfront.paidAt.slice(0, 10)}`
-                        : "Awaiting client kickoff funding"}
+                        ? `ZENTRIX's 40% commission received via ${upfront.provider} on ${upfront.paidAt.slice(0, 10)}. No freelancer payment is made at kickoff.`
+                        : "Awaiting ZENTRIX commission payment"}
                     </p>
                   </div>
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4 text-xs">
                     <p className="font-semibold text-[#1C2459]">
-                      Completion funding
+                      Your 60% completion payment
                     </p>
                     <p className="mt-1 text-[#59617F]">
-                      {agr.payoutDispatchedAt
-                        ? `Released to ${agr.payoutDestinationLabel}`
-                        : completion?.paidAt
-                          ? "Client completion funding confirmed · payout remains held until delivery approval"
-                          : "Awaiting client completion funding"}
+                      {agr.payoutStatus === "PENDING"
+                        ? "Payout submitted to provider · awaiting verified confirmation"
+                        : agr.payoutDispatchedAt
+                          ? `Payout confirmed by provider · ${agr.payoutDestinationLabel}`
+                          : completion?.paidAt
+                            ? "Client's 60% completion payment received · payout is awaiting dispatch"
+                            : "Awaiting client completion payment after delivery approval"}
                     </p>
                   </div>
                 </div>
@@ -1015,7 +1017,7 @@ export default function FreelancerWorkspace() {
               Freelancer Payout Destinations
             </h1>
             <p className="mt-1 text-sm text-[#59617F]">
-              Automatic payouts dispatch directly once delivery is approved and the client completes the final milestone.
+              Your full 60% payout becomes eligible only after the client approves your completed delivery and the final 60% payment is received.
             </p>
           </div>
 

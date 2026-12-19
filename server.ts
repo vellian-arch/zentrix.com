@@ -38,8 +38,11 @@ import {
   dispatchStripeTransfer,
   getPaymentGatewayStatus,
   isPayoneerConfigured,
+  isPayoneerWebhookConfigured,
   isPayPalConfigured,
+  isPayPalWebhookConfigured,
   isStripeConfigured,
+  isStripeWebhookConfigured,
   resolveAppBaseUrl,
   retrievePayoneerCheckoutSession,
   retrieveStripeCheckoutSession,
@@ -2215,10 +2218,10 @@ function applyAgreementInstallmentPayment(
     (sum, i) => sum + (i.processingFee || 0),
     0
   );
-  agr.freelancerNetPayout = Math.max(
-    0,
-    agr.freelancerGrossAmount - agr.reconciledFeeTotal
-  );
+  // The freelancer's agreed 60% is guaranteed in full. Payment-provider
+  // processing fees are absorbed by ZENTRIX's commission, not deducted from
+  // the freelancer's payout.
+  agr.freelancerNetPayout = agr.freelancerGrossAmount;
 
   if (stage === "UPFRONT_40" && agr.deliveryStatus === "NOT_STARTED") {
     agr.deliveryStatus = "IN_PROGRESS";
@@ -2245,8 +2248,8 @@ function applyAgreementInstallmentPayment(
 
   addNotification(
     state,
-    `${stage === "UPFRONT_40" ? "Kickoff" : "Completion"} payment received`,
-    `${agr.ownerName} funded $${installment.amount.toLocaleString()} via ${provider} (${txRef}).`,
+    `${stage === "UPFRONT_40" ? "ZENTRIX commission" : "Freelancer completion payment"} received`,
+    `${agr.ownerName} paid ${installment.amount.toLocaleString()} via ${provider} (${txRef}); ${stage === "UPFRONT_40" ? "this is ZENTRIX's platform commission and does not pay the freelancer." : "this is the freelancer's 60% completion payment, payable only after delivery approval."}`,
     "PAYMENT",
     getAgreementNotificationRecipients(state, agr)
   );
@@ -2306,6 +2309,95 @@ function applyHackathonFunding(
   return true;
 }
 
+function recordAgreementPayoutResult(
+  state: StoreState,
+  agr: ProjectAgreement,
+  provider: PaymentProvider,
+  referenceId: string,
+  providerEventId: string,
+  outcome: "SUCCEEDED" | "FAILED",
+  amount?: number,
+  currency?: string,
+  attemptReference?: string
+): boolean {
+  if (state.webhookEvents.some((ev) => ev.provider === provider && ev.providerEventId === providerEventId)) {
+    return false;
+  }
+  if (
+    agr.payoutStatus !== "PENDING" ||
+    !(
+      agr.payoutReference === referenceId ||
+      (Boolean(attemptReference) &&
+        agr.payoutAttemptReference === attemptReference)
+    )
+  ) {
+    return false;
+  }
+  if (amount !== undefined) {
+    const currencyCode = (currency || agr.currency).toLowerCase();
+    const exponent = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"].includes(currencyCode)
+      ? 0
+      : ["bhd", "jod", "kwd", "omr", "tnd"].includes(currencyCode)
+        ? 3
+        : 2;
+    const scale = 10 ** exponent;
+    if (Math.round(amount * scale) !== Math.round(agr.freelancerNetPayout * scale)) {
+      return false;
+    }
+  }
+  if (currency && currency.toUpperCase() !== agr.currency.toUpperCase()) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  state.webhookEvents.unshift({
+    id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+    provider,
+    eventType: outcome === "SUCCEEDED" ? "PAYOUT.CONFIRMED" : "PAYOUT.FAILED",
+    agreementId: agr.id,
+    referenceId,
+    amount: agr.freelancerNetPayout,
+    currency: agr.currency,
+    status: "PROCESSED",
+    providerEventId,
+    receivedAt: now,
+  });
+
+  if (outcome === "FAILED") {
+    agr.payoutStatus = "FAILED";
+    agr.payoutReference = null;
+    agr.payoutAttemptReference = null;
+    addNotification(
+      state,
+      "Freelancer payout failed",
+      `The payment provider reported that the payout for ${agr.jobTitle} failed. It remains unpaid and can be safely retried.`,
+      "PAYMENT",
+      [agr.freelancerId]
+    );
+    return true;
+  }
+
+  agr.status = "COMPLETED";
+  agr.payoutStatus = "DISPATCHED";
+  agr.payoutReference = referenceId;
+  agr.payoutAttemptReference = null;
+  agr.payoutDispatchedAt = now;
+  agr.installments.forEach((installment) => {
+    if (installment.stage === "COMPLETION_60" && installment.paidAt) {
+      installment.status = "RELEASED";
+      installment.releasedAt = now;
+    }
+  });
+  addNotification(
+    state,
+    "Freelancer payout confirmed",
+    `The provider confirmed the full ${agr.freelancerNetPayout.toLocaleString()} payout to ${agr.payoutDestinationLabel || "the freelancer's payout destination"} for ${agr.jobTitle}.`,
+    "PAYMENT",
+    getAgreementNotificationRecipients(state, agr)
+  );
+  return true;
+}
+
 async function executeAgreementPayout(
   state: StoreState,
   agr: ProjectAgreement
@@ -2323,10 +2415,12 @@ async function executeAgreementPayout(
   );
 
   // No early, partial, admin-forced, or milestone payout is permitted.
-  // Both client funding milestones and the latest submitted deliverable
-  // must be confirmed before the full freelancer share can be dispatched.
+  // ZENTRIX's 40% commission and the freelancer's 60% completion payment
+  // must both be captured, and the latest deliverable explicitly approved,
+  // before the freelancer's full share can be dispatched.
   if (
     agr.payoutStatus === "DISPATCHED" ||
+    agr.payoutStatus === "PENDING" ||
     hasOpenDispute ||
     !allPaid ||
     !hasClientApprovedSubmission ||
@@ -2341,12 +2435,57 @@ async function executeAgreementPayout(
   if (!payoutDest || !state.platformSettings.automaticPayoutsEnabled) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((i) => {
-      if (i.status === "PAID") i.status = "HELD";
+      if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
     });
     return false;
   }
 
+  const freelancerAccount = state.users.find((user) => user.id === agr.freelancerId);
+  const destinationReady =
+    payoutDest.provider === "STRIPE"
+      ? Boolean(payoutDest.stripeAccountId)
+      : payoutDest.provider === "PAYPAL"
+        ? Boolean(payoutDest.paypalEmail || freelancerAccount?.email)
+        : Boolean(payoutDest.payoneerPayeeId);
+  if (!destinationReady) {
+    agr.payoutStatus = "HELD_NO_DESTINATION";
+    agr.installments.forEach((installment) => {
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") installment.status = "HELD";
+    });
+    return false;
+  }
+
+  const webhookReady =
+    payoutDest.provider === "STRIPE"
+      ? isStripeWebhookConfigured()
+      : payoutDest.provider === "PAYPAL"
+        ? isPayPalWebhookConfigured()
+        : isPayoneerConfigured() && isPayoneerWebhookConfigured();
+  if (!webhookReady) {
+    agr.payoutStatus = "FAILED";
+    agr.installments.forEach((installment) => {
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") {
+        installment.status = "HELD";
+      }
+    });
+    addNotification(
+      state,
+      "Payout held · webhook verification unavailable",
+      `The ${payoutDest.provider} payout for ${agr.jobTitle} was not submitted because its signed webhook is not configured. Configure and verify the provider webhook before retrying.`,
+      "PAYMENT",
+      [agr.freelancerId]
+    );
+    return false;
+  }
+
   const now = new Date().toISOString();
+  const payoutAttempt = (agr.payoutAttempt ?? 0) + 1;
+  const payoutAttemptReference = `${agr.id}_${payoutAttempt}`;
+  agr.payoutAttempt = payoutAttempt;
+  agr.payoutAttemptReference = payoutAttemptReference;
+  agr.payoutReference = null;
+  agr.payoutStatus = "PENDING";
+  agr.payoutDestinationLabel = payoutDest.recipientLabel;
   let payoutRef = `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
@@ -2360,13 +2499,15 @@ async function executeAgreementPayout(
           metadata: {
             agreementId: agr.id,
             freelancerId: agr.freelancerId,
+            payoutAttemptReference,
           },
+          idempotencyKey: `zentrix-${agr.id}-payout-${payoutAttempt}`,
         });
         payoutRef = transfer.transferId;
       } else if (state.platformSettings.stripeMode === "LIVE") {
         agr.payoutStatus = payoutDest.stripeAccountId ? "FAILED" : "HELD_NO_DESTINATION";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2392,14 +2533,14 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceKey: agr.id,
+          referenceKey: payoutAttemptReference,
           settingMode: state.platformSettings.paypalMode,
         });
         payoutRef = batch.batchId;
       } else if (state.platformSettings.paypalMode === "LIVE") {
         agr.payoutStatus = "FAILED";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2417,14 +2558,14 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceId: agr.id,
+          referenceId: payoutAttemptReference,
           settingMode: state.platformSettings.payoneerMode,
         });
         payoutRef = po.payoutId;
       } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
         agr.payoutStatus = payoutDest.payoneerPayeeId ? "FAILED" : "HELD_NO_DESTINATION";
         agr.installments.forEach((i) => {
-          if (i.status === "PAID") i.status = "HELD";
+          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
         });
         addNotification(
           state,
@@ -2439,71 +2580,44 @@ async function executeAgreementPayout(
       }
     }
   } catch (err) {
-    agr.payoutStatus = "FAILED";
-    state.webhookEvents.unshift({
-      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-      provider: payoutDest.provider,
-      eventType:
-        payoutDest.provider === "STRIPE"
-          ? "transfer.failed"
-          : payoutDest.provider === "PAYONEER"
-            ? "PAYONEER.PAYOUT.FAILED"
-            : "PAYMENT.PAYOUTS-ITEM.FAILED",
-      agreementId: agr.id,
-      referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
-      amount: agr.freelancerNetPayout,
-      currency: agr.currency,
-      status: "RETRY_QUEUED",
-      receivedAt: now,
+    // A timeout or transport error can happen after the provider has accepted
+    // the request. Keep this attempt pending and reconcile by its stable
+    // idempotency/reference key instead of risking a second transfer.
+    agr.payoutStatus = "PENDING";
+    agr.installments.forEach((installment) => {
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") {
+        installment.status = "HELD";
+      }
     });
     addNotification(
       state,
-      "Payout dispatch queued for retry",
-      `Gateway payout for ${agr.jobTitle} encountered a transient error and was queued for retry.`,
+      "Payout awaiting provider reconciliation",
+      `The provider response for ${agr.jobTitle} was inconclusive. The payout is held pending a verified webhook or provider reconciliation; it will not be submitted again automatically.`,
       "PAYMENT",
       [agr.freelancerId]
     );
     return false;
   }
 
-  agr.status = "COMPLETED";
-  agr.payoutStatus = "DISPATCHED";
-  agr.payoutDispatchedAt = now;
+  // A fast webhook may have confirmed the transfer while the API request
+  // was still returning. Never overwrite that confirmed state with PENDING.
+  if ((agr.payoutStatus as ProjectAgreement["payoutStatus"]) === "DISPATCHED" && agr.payoutReference === payoutRef) {
+    return true;
+  }
+
+  // Provider API acceptance is not proof that the freelancer has been paid.
+  // Keep the agreement active and funds held until a verified provider webhook
+  // confirms this exact payout reference.
+  agr.payoutStatus = "PENDING";
+  agr.payoutReference = payoutRef;
   agr.payoutDestinationLabel = payoutDest.recipientLabel;
   agr.installments.forEach((i) => {
-    if (i.paidAt) {
-      i.status = "RELEASED";
-      i.releasedAt = now;
-    }
+    if (i.stage === "COMPLETION_60" && i.paidAt) i.status = "HELD";
   });
-
-  state.webhookEvents.forEach((ev) => {
-    if (ev.agreementId === agr.id && ev.status === "RETRY_QUEUED") {
-      ev.status = "PROCESSED";
-    }
-  });
-
-  state.webhookEvents.unshift({
-    id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-    provider: payoutDest.provider,
-    eventType:
-      payoutDest.provider === "STRIPE"
-        ? "transfer.created"
-        : payoutDest.provider === "PAYONEER"
-          ? "PAYONEER.PAYOUT.COMPLETED"
-          : "PAYMENT.PAYOUTS-ITEM.SUCCEEDED",
-    agreementId: agr.id,
-    referenceId: payoutRef,
-    amount: agr.freelancerNetPayout,
-    currency: agr.currency,
-    status: "PROCESSED",
-    receivedAt: now,
-  });
-
   addNotification(
     state,
-    "Freelancer payout dispatched",
-    `$${agr.freelancerNetPayout.toLocaleString()} released to ${payoutDest.recipientLabel} for ${agr.jobTitle}.`,
+    "Freelancer payout submitted",
+    `The ${agr.freelancerNetPayout.toLocaleString()} payout for ${agr.jobTitle} was submitted to the provider and is awaiting verified payment confirmation.`,
     "PAYMENT",
     getAgreementNotificationRecipients(state, agr)
   );
@@ -2576,6 +2690,7 @@ async function executeHackathonWinnerPayouts(
               entryId: winner.id,
               placement: String(winner.placement ?? 1),
             },
+            idempotencyKey: `zentrix-${hack.id}-${winner.id}`,
           });
           payoutRef = transfer.transferId;
         } else if (state.platformSettings.stripeMode === "LIVE") {
@@ -2728,8 +2843,14 @@ function sanitizeAgreementForViewer(
 ): ProjectAgreement {
   if (viewerRole === "ADMIN") return agr;
 
+  const {
+    payoutReference: _payoutReference,
+    payoutAttemptReference: _payoutAttemptReference,
+    payoutAttempt: _payoutAttempt,
+    ...safeAgreement
+  } = agr;
   const sanitized: ProjectAgreement = {
-    ...agr,
+    ...safeAgreement,
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
     freelancerPercentage: 0,
@@ -3083,6 +3204,41 @@ async function startServer() {
             await saveStore(state);
           }
         }
+      } else if (event.type === "transfer.created" || event.type === "transfer.reversed") {
+        const transfer = event.data.object as {
+          id?: string;
+          amount?: number;
+          currency?: string;
+          metadata?: Record<string, string>;
+        };
+        const agreementId = transfer.metadata?.agreementId;
+        const agr = agreementId
+          ? state.agreements.find((item) => item.id === agreementId)
+          : undefined;
+        if (
+          agr &&
+          transfer.id &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "STRIPE",
+            transfer.id,
+            event.id,
+            event.type === "transfer.created" ? "SUCCEEDED" : "FAILED",
+            transfer.amount === undefined
+              ? undefined
+              : transfer.amount /
+                (["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"].includes((transfer.currency || "").toLowerCase())
+                  ? 1
+                  : ["bhd", "jod", "kwd", "omr", "tnd"].includes((transfer.currency || "").toLowerCase())
+                    ? 1000
+                    : 100),
+            transfer.currency,
+            transfer.metadata?.payoutAttemptReference
+          )
+        ) {
+          await saveStore(state);
+        }
       } else if (event.type === "account.updated") {
         const acct = event.data.object as { id?: string; payouts_enabled?: boolean };
         if (acct.id) {
@@ -3139,16 +3295,68 @@ async function startServer() {
       }
 
       const payload = (req.body ?? {}) as {
+        id?: string;
         event_type?: string;
         resource?: {
           id?: string;
           custom_id?: string;
+          payout_batch_id?: string;
+          batch_id?: string;
+          sender_batch_id?: string;
+          batch_header?: {
+            payout_batch_id?: string;
+            sender_batch_header?: { sender_batch_id?: string };
+          };
           purchase_units?: { custom_id?: string }[];
         };
       };
 
       const eventType = payload.event_type || "";
       if (
+        eventType === "PAYMENT.PAYOUTSBATCH.SUCCESS" ||
+        eventType === "PAYMENT.PAYOUTS-ITEM.SUCCEEDED" ||
+        eventType === "PAYMENT.PAYOUTS-ITEM.FAILED" ||
+        eventType === "PAYMENT.PAYOUTSBATCH.DENIED"
+      ) {
+        const resource = payload.resource;
+        const payoutBatchId = String(
+          resource?.payout_batch_id ||
+            resource?.batch_id ||
+            resource?.batch_header?.payout_batch_id ||
+            ""
+        );
+        const senderBatchId = String(
+          resource?.sender_batch_id ||
+            resource?.batch_header?.sender_batch_header?.sender_batch_id ||
+            ""
+        );
+        const agr = state.agreements.find(
+          (item) =>
+            item.payoutStatus === "PENDING" &&
+            ((payoutBatchId && item.payoutReference === payoutBatchId) ||
+              (senderBatchId && item.payoutAttemptReference === senderBatchId))
+        );
+        const succeeded =
+          eventType === "PAYMENT.PAYOUTSBATCH.SUCCESS" ||
+          eventType === "PAYMENT.PAYOUTS-ITEM.SUCCEEDED";
+        if (
+          agr &&
+          payload.id &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "PAYPAL",
+            payoutBatchId || senderBatchId,
+            payload.id,
+            succeeded ? "SUCCEEDED" : "FAILED",
+            undefined,
+            undefined,
+            senderBatchId
+          )
+        ) {
+          await saveStore(state);
+        }
+      } else if (
         eventType === "CHECKOUT.ORDER.APPROVED" ||
         eventType === "PAYMENT.CAPTURE.COMPLETED"
       ) {
@@ -3196,11 +3404,16 @@ async function startServer() {
       }
 
       let payload: {
+        id?: string;
         event_type?: string;
         event?: string;
         data?: {
           id?: string;
+          payout_id?: string;
           transaction_id?: string;
+          client_reference_id?: string;
+          reference_id?: string;
+          event_id?: string;
           payee_id?: string;
           status?: string;
           metadata?: Record<string, string>;
@@ -3221,7 +3434,47 @@ async function startServer() {
         data.transaction_id || data.id || `PAYO_${crypto.randomBytes(4).toString("hex")}`
       );
 
+      const payoutReference = String(data.payout_id || data.id || data.transaction_id || "");
+      const payoutAttemptReference = String(data.client_reference_id || data.reference_id || "");
+      const providerEventId = String(payload.id || data.event_id || `${eventType}:${payoutReference}:${data.status || ""}`);
+      const payoutStatus = String(data.status || "").toUpperCase();
       if (
+        (payoutReference || payoutAttemptReference) &&
+        (eventType.includes("PAYOUT") || eventType.includes("TRANSFER")) &&
+        (payoutStatus === "COMPLETED" ||
+          payoutStatus === "SUCCESS" ||
+          payoutStatus === "SUCCEEDED" ||
+          payoutStatus === "PAID" ||
+          payoutStatus === "FAILED" ||
+          payoutStatus === "REJECTED" ||
+          payoutStatus === "CANCELLED")
+      ) {
+        const agr = state.agreements.find(
+          (item) =>
+            item.payoutStatus === "PENDING" &&
+            ((payoutReference && item.payoutReference === payoutReference) ||
+              (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
+        );
+        if (
+          agr &&
+          providerEventId &&
+          recordAgreementPayoutResult(
+            state,
+            agr,
+            "PAYONEER",
+            payoutReference || payoutAttemptReference,
+            providerEventId,
+            ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
+              ? "SUCCEEDED"
+              : "FAILED",
+            undefined,
+            undefined,
+            payoutAttemptReference
+          )
+        ) {
+          await saveStore(state);
+        }
+      } else if (
         eventType === "CHECKOUT.COMPLETED" ||
         eventType === "PAYMENT.CHARGED" ||
         eventType === "PAYMENT.SUCCEEDED"
@@ -4382,8 +4635,10 @@ async function startServer() {
           const session = await createStripeCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
-            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX platform commission" : "Freelancer completion payment"})`,
+            description: stage === "UPFRONT_40"
+              ? "ZENTRIX's 40% platform commission. This payment is retained by ZENTRIX and is not a freelancer advance."
+              : `Final 60% freelancer payment for ${agr.freelancerName}, due only after the client approves completed delivery.`,
             successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
             metadata: {
@@ -4422,7 +4677,9 @@ async function startServer() {
           const order = await createPayPalOrder({
             amountUsd: installment.amount,
             currency: agr.currency,
-            description: `ZENTRIX Escrow: ${agr.jobTitle}`,
+            description: stage === "UPFRONT_40"
+              ? `ZENTRIX 40% platform commission: ${agr.jobTitle}`
+              : `Freelancer 60% completion payment after approved delivery: ${agr.jobTitle}`,
             customId: `agr:${agr.id}:${stage}`,
             returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
@@ -4457,8 +4714,10 @@ async function startServer() {
           const checkout = await createPayoneerCheckoutSession({
             amountUsd: installment.amount,
             currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "Kickoff" : "Completion"})`,
-            description: `ZENTRIX Escrow Milestone for ${agr.freelancerName}`,
+            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX 40% commission" : "Freelancer 60% completion payment"})`,
+            description: stage === "UPFRONT_40"
+              ? "ZENTRIX's platform commission. This payment is not a freelancer advance."
+              : `Final 60% freelancer payment for ${agr.freelancerName}, due after client-approved delivery.`,
             referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
             returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
@@ -5080,7 +5339,11 @@ async function startServer() {
       return;
     }
     if (agr.payoutStatus === "DISPATCHED") {
-      res.status(400).json({ message: "Payout has already been dispatched." });
+      res.status(400).json({ message: "Payout has already been confirmed by the provider." });
+      return;
+    }
+    if (agr.payoutStatus === "PENDING") {
+      res.status(409).json({ message: "Payout request is already submitted and is awaiting provider confirmation. Do not submit it again." });
       return;
     }
     const payoutDest = state.payoutAccounts.find(
