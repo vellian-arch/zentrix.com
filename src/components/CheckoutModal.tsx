@@ -131,7 +131,7 @@ export default function CheckoutModal({
         <div className="flex items-start justify-between gap-4 border-b border-[#DCE5F5] pb-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B83D0D]">
-              {stage === "UPFRONT_40" ? "ZENTRIX Commission Checkout" : "ZENTRIX Completion Payment Checkout"} · {gatewayMode}
+              {stage === "UPFRONT_40" ? "Upfront Payment Checkout" : "ZENTRIX Completion Payment Checkout"} · {gatewayMode}
             </p>
             <h2
               id="checkout-modal-title"
@@ -142,7 +142,7 @@ export default function CheckoutModal({
                 : pendingCheckout
                   ? `Complete ${pendingCheckout.provider} Hosted Checkout`
                   : stage === "UPFRONT_40"
-                    ? "Pay ZENTRIX 40% Commission"
+                    ? "Pay 40% Upfront"
                     : "Pay Freelancer's 60% Completion Amount"}
             </h2>
           </div>
@@ -165,7 +165,7 @@ export default function CheckoutModal({
                 : "border-[#DCE5F5] bg-[#F4F7FF] text-[#59617F]"
             }`}
           >
-            01. ZENTRIX 40% Commission
+            01. 40% Upfront Payment to ZENTRIX
           </div>
           <div
             className={`rounded-lg border px-3 py-2 ${
@@ -223,7 +223,7 @@ export default function CheckoutModal({
                 Step 1: Authorize ${amount.toLocaleString()} {agreement.currency} on {pendingCheckout.provider}
               </p>
               <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
-                Session <span className="font-mono font-semibold text-[#1C2459]">{pendingCheckout.referenceId}</span> is ready. Complete payment on {pendingCheckout.provider}. {stage === "UPFRONT_40" ? "This 40% payment is ZENTRIX's platform commission; it is not paid to the freelancer." : "This is the freelancer's 60% share and is payable only after the client has approved completed delivery."}
+                Session <span className="font-mono font-semibold text-[#1C2459]">{pendingCheckout.referenceId}</span> is ready. Complete payment on {pendingCheckout.provider}. {stage === "UPFRONT_40" ? "This is the 40% upfront project payment to ZENTRIX. No payment is released to the freelancer at this stage." : "This is the freelancer's 60% share and is payable only after the client has approved completed delivery."}
               </p>
               {safeExternalHref(pendingCheckout.url) && (
                 <a
@@ -316,7 +316,7 @@ export default function CheckoutModal({
               <span>
                 {isLiveProvider
                   ? "Hosted checkout securely collects the payment. The freelancer's 60% is not released until delivery approval."
-                  : "ZENTRIX receives its 40% commission at kickoff. The freelancer receives no kickoff payment; the full 60% is payable only after approved delivery."}
+                  : "The client pays 40% upfront to ZENTRIX when the agreement starts. No payment is released to the freelancer at this stage. The remaining 60% is payable to the freelancer only after completed work is submitted and approved by the client."}
               </span>
             </div>
 
@@ -346,7 +346,7 @@ export default function CheckoutModal({
                   <>
                     <CreditCard className="h-4 w-4" />
                     <span>
-                      {stage === "UPFRONT_40" ? "Pay ZENTRIX commission" : "Pay freelancer completion amount"} · ${amount.toLocaleString()} via {provider}
+                      {stage === "UPFRONT_40" ? "Pay 40% upfront to ZENTRIX" : "Pay freelancer completion amount"} · ${amount.toLocaleString()} via {provider}
                     </span>
                     <CheckCircle2 className="h-4 w-4 text-[#1C2459]" />
                   </>
