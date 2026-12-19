@@ -233,7 +233,7 @@ async function sendTransactionalEmail(input: {
     host: smtp.host,
     port: smtp.port,
     secure: smtp.port === 465,
-    requireTLS: smtp.port === 587,
+    requireTLS: smtp.port === 587 && process.env.NODE_ENV !== "test",
     auth: { user: smtp.user, pass: smtp.pass },
     tls: { minVersion: "TLSv1.2" },
     connectionTimeout: 10_000,
