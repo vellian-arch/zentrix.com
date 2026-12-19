@@ -173,7 +173,7 @@ export interface JobApplication {
 
 export type InstallmentStage = "UPFRONT_40" | "COMPLETION_60";
 export type InstallmentStatus = "PENDING" | "PAID" | "HELD" | "RELEASED" | "REFUNDED";
-export type PaymentProvider = "STRIPE" | "PAYPAL" | "PAYONEER";
+export type PaymentProvider = "PAYPAL" | "PAYONEER";
 
 export interface Installment {
   id: string;
@@ -247,7 +247,6 @@ export interface PayoutAccount {
   currency: string;
   payoutsEnabled: boolean;
   connectedAt: string;
-  stripeAccountId?: string;
   paypalEmail?: string;
   payoneerPayeeId?: string;
   payoneerEmail?: string;
@@ -380,16 +379,12 @@ export interface HackathonEvent {
 
 export interface PlatformSettings {
   automaticPayoutsEnabled: boolean;
-  stripeMode: "SANDBOX" | "LIVE";
   paypalMode: "SANDBOX" | "LIVE";
   payoneerMode: "SANDBOX" | "LIVE";
   platformCommissionRate: number;
 }
 
 export interface PaymentGatewayStatus {
-  stripeConfigured: boolean;
-  stripeWebhookConfigured: boolean;
-  stripeEnvironment?: "test" | "live";
   paypalConfigured: boolean;
   paypalWebhookConfigured: boolean;
   paypalEnvironment: "sandbox" | "live";
