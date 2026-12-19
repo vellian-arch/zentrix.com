@@ -2430,7 +2430,7 @@ async function executeAgreementPayout(
     return false;
   }
   const payoutDest = state.payoutAccounts.find(
-    (p) => p.userId === agr.freelancerId && p.payoutsEnabled
+    (p) => p.userId === agr.freelancerId && p.provider === "PAYONEER" && p.payoutsEnabled
   );
   if (!payoutDest || !state.platformSettings.automaticPayoutsEnabled) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
@@ -2654,12 +2654,11 @@ async function executeHackathonWinnerPayouts(
 
     const participantRail = winner.participantUserId
       ? state.payoutAccounts.find(
-          (p) => p.userId === winner.participantUserId && p.payoutsEnabled
+          (p) => p.userId === winner.participantUserId && p.provider === "PAYONEER" && p.payoutsEnabled
         )
       : state.payoutAccounts.find((p) => p.payoutsEnabled);
 
-    const provider =
-      participantRail?.provider ?? hack.sponsorFundingProvider ?? "STRIPE";
+    const provider: PaymentProvider = "PAYONEER";
     const destinationLabel =
       participantRail?.recipientLabel ??
       (provider === "PAYPAL"
@@ -4591,12 +4590,7 @@ async function startServer() {
       res.status(400).json({ message: "Invalid payment stage." });
       return;
     }
-    if (
-      provider !== undefined &&
-      provider !== "STRIPE" &&
-      provider !== "PAYPAL" &&
-      provider !== "PAYONEER"
-    ) {
+    if (provider !== undefined && provider !== "PAYPAL") {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
@@ -4621,7 +4615,7 @@ async function startServer() {
       return;
     }
 
-    const chosenProvider = provider || "STRIPE";
+    const chosenProvider = provider || "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "INDIVIDUAL_CLIENT" ? "/individual-client" : "/company"
@@ -5741,7 +5735,7 @@ async function startServer() {
       currency?: string;
       recipientEmail?: string;
     };
-    if (provider !== "STRIPE" && provider !== "PAYPAL" && provider !== "PAYONEER") {
+    if (provider !== "PAYONEER") {
       res.status(400).json({ message: "Unsupported payout provider." });
       return;
     }
@@ -6257,7 +6251,7 @@ async function startServer() {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
-    const chosenProvider: PaymentProvider = provider || "STRIPE";
+    const chosenProvider: PaymentProvider = provider || "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "ADMIN" ? "/admin" : "/company"
