@@ -72,7 +72,7 @@ export function PrivacyPage() {
             ZENTRIX collects only the account, profile, proposal, and settlement records required to operate marketplace matching, milestone agreements, and payout verification.
           </p>
           <p>
-            Payment credentials and payout onboarding details are handled via Stripe Connect, PayPal, and Payoneer verification rails. Project deliverables and repository links remain scoped to the participating client and freelancer unless published to your public portfolio.
+            Customer payments are processed through PayPal. Freelancer payout onboarding and disbursements are handled through Payoneer. Project deliverables and repository links remain scoped to the participating client and freelancer unless published to your public portfolio.
           </p>
           <p>
             Account holders may update profile records, export agreement history, or disconnect payout destinations from their workspace settings at any time.
@@ -98,7 +98,7 @@ export function TermsPage() {
             All engagements initiated on ZENTRIX require explicit confirmation of scope, total contract amount, and delivery deadline by both the hiring party and the freelancer prior to installment checkout.
           </p>
           <p>
-            Each agreement defines clear project deliverables, 40% kickoff / 60% completion milestones, and automated payout settlement via Stripe, PayPal, or Payoneer. Clients fund 40% at kickoff and 60% following deliverable review and approval.
+            Each agreement defines clear project deliverables, 40% kickoff / 60% completion milestones, and automated settlement: clients pay ZENTRIX's 40% platform commission at kickoff through PayPal, then fund the remaining 60% after approving the completed deliverable. The freelancer's 60% is paid through Payoneer only after verified approval and payout confirmation.
           </p>
           <p>
             Participants agree to provide accurate identity, organization, and deliverable information and to resolve scope revisions through the recorded submission review workflow.
