@@ -296,7 +296,7 @@ export default function CompanyWorkspace() {
                     <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#59617F]">
-                          Kickoff payment
+                          40% upfront payment to ZENTRIX
                         </span>
                         <span className="font-mono text-base font-bold tabular-nums text-[#1C2459]">
                           ${agr.upfrontAmount.toLocaleString()}
@@ -327,7 +327,7 @@ export default function CompanyWorkspace() {
                     <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#59617F]">
-                          Completion payment
+                          60% completion payment after approved delivery
                         </span>
                         <span className="font-mono text-base font-bold tabular-nums text-[#1C2459]">
                           ${agr.completionAmount.toLocaleString()}
