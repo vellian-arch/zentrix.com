@@ -3734,7 +3734,7 @@ async function startServer() {
         to: caller.email,
         subject: "Verify your ZENTRIX email address",
         text: `Hello ${caller.firstName},\n\nVerify your ZENTRIX email address using this link. It expires in 30 minutes:\n${verificationUrl.toString()}\n\nIf you did not create this account, you can ignore this email.`,
-        html: `<p>Hello ${escapeEmailHtml(caller.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}">Verify email address</a></p><p>If you did not create this account, you can ignore this email.</p>`,
+        html: `<p>Hello ${escapeEmailHtml(caller.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}" style="display:inline-block;padding:12px 20px;background:#6757C8;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Verify email address</a></p><p>If the button does not work, copy this complete link into your browser:</p><p style="overflow-wrap:anywhere;"><a href="${escapeEmailHtml(verificationUrl.toString())}">${escapeEmailHtml(verificationUrl.toString())}</a></p><p>If you did not create this account, you can ignore this email.</p>`,
       });
     } catch (error) {
       delete secrets.emailVerificationTokens[tokenHash];
@@ -3869,7 +3869,7 @@ async function startServer() {
           to: newUser.email,
           subject: "Verify your ZENTRIX email address",
           text: `Hello ${newUser.firstName},\n\nVerify your ZENTRIX email address using this link. It expires in 30 minutes:\n${verificationUrl.toString()}\n\nIf you did not create this account, you can ignore this email.`,
-          html: `<p>Hello ${escapeEmailHtml(newUser.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}">Verify email address</a></p><p>If you did not create this account, you can ignore this email.</p>`,
+          html: `<p>Hello ${escapeEmailHtml(newUser.firstName)},</p><p>Verify your ZENTRIX email address using the secure link below. It expires in 30 minutes.</p><p><a href="${escapeEmailHtml(verificationUrl.toString())}" style="display:inline-block;padding:12px 20px;background:#6757C8;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Verify email address</a></p><p>If the button does not work, copy this complete link into your browser:</p><p style="overflow-wrap:anywhere;"><a href="${escapeEmailHtml(verificationUrl.toString())}">${escapeEmailHtml(verificationUrl.toString())}</a></p><p>If you did not create this account, you can ignore this email.</p>`,
         });
         verificationEmailSent = true;
       } catch (error) {
