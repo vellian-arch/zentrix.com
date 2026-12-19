@@ -14,7 +14,7 @@ import type { HackathonEvent, PaymentProvider } from "../shared/types";
 import { safeExternalHref } from "../utils/url";
 
 interface HackathonEscrowPanelProps {
-  mode: "COMPANY" | "ADMIN";
+  mode: "COMPANY" | "INDIVIDUAL_CLIENT" | "ADMIN";
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
@@ -59,11 +59,13 @@ export default function HackathonEscrowPanel({
   const [crit3Weight, setCrit3Weight] = useState("25");
 
   const currentOrgId = data?.currentUser?.organizationId;
+  const currentUserId = data?.currentUser?.id;
   const sponsorOrganization = data?.companies.find(
     (organization) => organization.id === currentOrgId
   );
   const canCreateHackathon =
     mode === "ADMIN" ||
+    mode === "INDIVIDUAL_CLIENT" ||
     Boolean(
       sponsorOrganization?.verified &&
         sponsorOrganization.verificationStatus === "VERIFIED"
@@ -72,8 +74,10 @@ export default function HackathonEscrowPanel({
   const hackathons =
     mode === "ADMIN"
       ? allHackathons
-      : allHackathons.filter(
-          (h) => Boolean(currentOrgId && h.sponsorOrganizationId === currentOrgId)
+      : allHackathons.filter((h) =>
+          mode === "INDIVIDUAL_CLIENT"
+            ? Boolean(currentUserId && h.sponsorUserId === currentUserId)
+            : Boolean(currentOrgId && h.sponsorOrganizationId === currentOrgId)
         );
 
   function notify(msg: string) {
