@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { Pool } from "pg";
-import nodemailer from "nodemailer";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { createServer as createViteServer } from "vite";
 import type {
   ApplicationStatus,
@@ -200,20 +200,17 @@ function saveAuthSecrets(secrets: AuthSecretsStore): Promise<void> {
   });
   return authWriteQueue;
 }
-function getSmtpConfiguration() {
-  const host = process.env.SES_SMTP_HOST?.trim();
-  const port = Number(process.env.SES_SMTP_PORT?.trim() || "587");
-  const user = process.env.SES_SMTP_USER?.trim();
-  const pass = process.env.SES_SMTP_PASSWORD?.trim();
+function getSesConfiguration() {
+  const region = process.env.AWS_REGION?.trim() || process.env.AWS_DEFAULT_REGION?.trim();
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY?.trim();
   const from = process.env.EMAIL_FROM?.trim();
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !pass || !from) {
-    return null;
-  }
-  return { host, port, user, pass, from };
+  if (!region || !accessKeyId || !secretAccessKey || !from) return null;
+  return { region, accessKeyId, secretAccessKey, from };
 }
 
 function isTransactionalEmailConfigured(): boolean {
-  return getSmtpConfiguration() !== null;
+  return getSesConfiguration() !== null;
 }
 
 async function sendTransactionalEmail(input: {
@@ -222,35 +219,44 @@ async function sendTransactionalEmail(input: {
   text: string;
   html: string;
 }): Promise<void> {
-  const smtp = getSmtpConfiguration();
-  if (!smtp) {
+  const ses = getSesConfiguration();
+  if (!ses) {
     throw new Error(
-      "Transactional email is not configured. Set SES_SMTP_HOST, SES_SMTP_PORT, SES_SMTP_USER, SES_SMTP_PASSWORD, and EMAIL_FROM."
+      "Transactional email is not configured. Set AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and EMAIL_FROM."
     );
   }
 
-  const transporter = nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.port === 465,
-    requireTLS: smtp.port === 587 && process.env.NODE_ENV !== "test",
-    auth: { user: smtp.user, pass: smtp.pass },
-    tls: { minVersion: "TLSv1.2" },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-  });
-
-  await transporter.sendMail({
-    from: smtp.from,
-    to: input.to,
-    subject: input.subject,
-    text: input.text,
-    html: input.html,
-    ...(process.env.EMAIL_REPLY_TO?.trim()
-      ? { replyTo: process.env.EMAIL_REPLY_TO.trim() }
+  const client = new SESv2Client({
+    region: ses.region,
+    credentials: {
+      accessKeyId: ses.accessKeyId,
+      secretAccessKey: ses.secretAccessKey,
+    },
+    ...(process.env.AWS_SES_ENDPOINT?.trim()
+      ? { endpoint: process.env.AWS_SES_ENDPOINT.trim() }
       : {}),
   });
+
+  try {
+    await client.send(new SendEmailCommand({
+      FromEmailAddress: ses.from,
+      Destination: { ToAddresses: [input.to] },
+      ...(process.env.EMAIL_REPLY_TO?.trim()
+        ? { ReplyToAddresses: [process.env.EMAIL_REPLY_TO.trim()] }
+        : {}),
+      Content: {
+        Simple: {
+          Subject: { Data: input.subject, Charset: "UTF-8" },
+          Body: {
+            Text: { Data: input.text, Charset: "UTF-8" },
+            Html: { Data: input.html, Charset: "UTF-8" },
+          },
+        },
+      },
+    }));
+  } finally {
+    client.destroy();
+  }
 }
 
 function escapeEmailHtml(value: string): string {
