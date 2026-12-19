@@ -38,8 +38,11 @@ import {
   dispatchStripeTransfer,
   getPaymentGatewayStatus,
   isPayoneerConfigured,
+  isPayoneerWebhookConfigured,
   isPayPalConfigured,
+  isPayPalWebhookConfigured,
   isStripeConfigured,
+  isStripeWebhookConfigured,
   resolveAppBaseUrl,
   retrievePayoneerCheckoutSession,
   retrieveStripeCheckoutSession,
@@ -2418,6 +2421,24 @@ async function executeAgreementPayout(
     agr.installments.forEach((i) => {
       if (i.status === "PAID") i.status = "HELD";
     });
+    return false;
+  }
+
+  const webhookReady =
+    payoutDest.provider === "STRIPE"
+      ? isStripeWebhookConfigured()
+      : payoutDest.provider === "PAYPAL"
+        ? isPayPalWebhookConfigured()
+        : isPayoneerWebhookConfigured();
+  if (!webhookReady) {
+    agr.payoutStatus = "FAILED";
+    addNotification(
+      state,
+      "Payout held · webhook verification unavailable",
+      `The ${payoutDest.provider} payout for ${agr.jobTitle} was not submitted because its signed webhook is not configured. Configure and verify the provider webhook before retrying.`,
+      "PAYMENT",
+      [agr.freelancerId]
+    );
     return false;
   }
 
@@ -5242,7 +5263,11 @@ async function startServer() {
       return;
     }
     if (agr.payoutStatus === "DISPATCHED") {
-      res.status(400).json({ message: "Payout has already been dispatched." });
+      res.status(400).json({ message: "Payout has already been confirmed by the provider." });
+      return;
+    }
+    if (agr.payoutStatus === "PENDING") {
+      res.status(409).json({ message: "Payout request is already submitted and is awaiting provider confirmation. Do not submit it again." });
       return;
     }
     const payoutDest = state.payoutAccounts.find(
