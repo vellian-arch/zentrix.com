@@ -295,7 +295,7 @@ export default function CheckoutModal({
                 <p className="mt-0.5 text-xs text-[#59617F]">
                   {gatewayStatus?.paypalConfigured
                     ? "Customer checkout ready"
-                    : isProviderSettingLive("PAYPAL")
+                    : settingLive
                       ? "Awaiting PayPal credentials"
                       : "PayPal sandbox"}
                 </p>
