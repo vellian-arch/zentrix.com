@@ -560,6 +560,12 @@ function isJobPubliclyVisible(state: StoreState, job: JobListing): boolean {
   );
 }
 
+function isHackathonSponsorOwner(user: UserAccount, hackathon: HackathonEvent): boolean {
+  if (user.role === "ADMIN") return true;
+  if (hackathon.sponsorUserId && hackathon.sponsorUserId === user.id) return true;
+  return Boolean(user.role === "COMPANY" && hackathon.sponsorOrganizationId && isOrgOwner(user, hackathon.sponsorOrganizationId));
+}
+
 function isHackathonPubliclyVisible(
   state: StoreState,
   hackathon: HackathonEvent
@@ -2135,13 +2141,14 @@ function getHackathonNotificationRecipients(
   hackathon: HackathonEvent
 ): string[] {
   return [
+    hackathon.sponsorUserId,
     ...state.users
       .filter((user) => Boolean(hackathon.sponsorOrganizationId && user.organizationId === hackathon.sponsorOrganizationId))
       .map((user) => user.id),
     ...hackathon.entries
       .map((entry) => entry.participantUserId)
       .filter((id): id is string => Boolean(id)),
-  ];
+  ].filter((id): id is string => Boolean(id));
 }
 
 function getJobOwnerNotificationRecipients(
@@ -2981,7 +2988,8 @@ function sanitizeStateForViewer(
   const visibleHackathons = state.hackathons.filter(
     (hack) =>
       isHackathonPubliclyVisible(state, hack) ||
-      Boolean(viewer.organizationId && hack.sponsorOrganizationId === viewer.organizationId)
+      Boolean(viewer.organizationId && hack.sponsorOrganizationId === viewer.organizationId) ||
+      hack.sponsorUserId === viewer.id
   );
 
   const visibleApplications = state.applications.filter(
@@ -4609,11 +4617,8 @@ async function startServer() {
           res.status(404).json({ message: "Hackathon not found." });
           return;
         }
-        if (
-          user.role === "COMPANY" &&
-          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-        ) {
-          res.status(403).json({ message: "Only the sponsoring organization can confirm this deposit." });
+        if (!isHackathonSponsorOwner(user, hack)) {
+          res.status(403).json({ message: "Only the sponsoring client or organization can confirm this deposit." });
           return;
         }
         applyHackathonFunding(state, hack, "PAYPAL", capture.captureId);
@@ -5581,7 +5586,7 @@ async function startServer() {
   // Sponsored Hackathons: Creation, Sponsor-to-ZENTRIX Escrow, Judging & Automated 40% Commission Winner Payouts
   app.post("/api/hackathons", async (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
     if (user.role === "COMPANY") {
       const sponsorOrganization = state.companies.find(
@@ -5720,8 +5725,9 @@ async function startServer() {
     const newHack: HackathonEvent = {
       id: `hack_${crypto.randomBytes(3).toString("hex")}`,
       title: cleanTitle,
-      organizer: org?.name || user.organizationName || "ZENTRIX Partner Sponsor",
+      organizer: org?.name || user.organizationName || (user.firstName + " " + user.lastName).trim() || "ZENTRIX Partner Sponsor",
       sponsorOrganizationId: org?.id,
+      sponsorUserId: user.role === "INDIVIDUAL_CLIENT" ? user.id : undefined,
       track: cleanText(track, 80) || "Applied Engineering",
       status: "ACTIVE",
       prizePool: totalPrize,
@@ -5762,19 +5768,16 @@ async function startServer() {
 
   app.post("/api/hackathons/:hackathonId/fund", async (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
     if (!hack) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
-    if (
-      user.role === "COMPANY" &&
-      (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-    ) {
+    if (!isHackathonSponsorOwner(user, hack)) {
       res.status(403).json({
-        message: "Only the sponsoring organization or Admin Operations can fund this prize pool.",
+        message: "Only the sponsoring client or organization can fund this prize pool.",
       });
       return;
     }
@@ -5794,7 +5797,7 @@ async function startServer() {
     const chosenProvider: PaymentProvider = "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
-      user.role === "ADMIN" ? "/admin" : "/company"
+      user.role === "ADMIN" ? "/admin" : user.role === "INDIVIDUAL_CLIENT" ? "/individual-client" : "/company"
     );
     const sep = safeReturn.includes("?") ? "&" : "?";
     const baseUrl = resolveAppBaseUrl(req);
@@ -5958,19 +5961,16 @@ async function startServer() {
 
   app.post("/api/hackathons/:hackathonId/judge", async (req, res) => {
     const state = loadStore();
-    const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
     const hack = state.hackathons.find((h) => h.id === req.params.hackathonId);
     if (!hack) {
       res.status(404).json({ message: "Hackathon not found" });
       return;
     }
-    if (
-      user.role === "COMPANY" &&
-      (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-    ) {
+    if (!isHackathonSponsorOwner(user, hack)) {
       res.status(403).json({
-        message: "Only the sponsoring organization or Admin Operations can submit judging scores.",
+        message: "Only the sponsoring client or organization can submit judging scores.",
       });
       return;
     }

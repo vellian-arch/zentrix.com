@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, CreditCard } from "lucide-react";
+import HackathonEscrowPanel from "../components/HackathonEscrowPanel";
 import WorkspaceShell from "../components/WorkspaceShell";
 import SafeImage from "../components/SafeImage";
 import CheckoutModal from "../components/CheckoutModal";
@@ -20,12 +21,13 @@ export default function IndividualClientWorkspace() {
     openDispute,
   } = useMarketplace();
 
-  const [tab, setTab] = useState<"projects" | "proposals" | "post">("projects");
+  const [tab, setTab] = useState<"projects" | "proposals" | "post" | "overview" | "hackathons">("projects");
   const [checkoutTarget, setCheckoutTarget] = useState<{
     agreement: ProjectAgreement;
     stage: "UPFRONT_40" | "COMPLETION_60";
   } | null>(null);
   const [disputeTarget, setDisputeTarget] = useState<ProjectAgreement | null>(null);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
@@ -52,7 +54,7 @@ export default function IndividualClientWorkspace() {
       clientJobIds.has(a.jobId)
   );
   const clientAgreements = (data?.agreements ?? []).filter(
-    (a) => a.ownerType === "INDIVIDUAL_CLIENT"
+    (a) => a.ownerType === "INDIVIDUAL_CLIENT" && Boolean(myUserId && a.clientUserId === myUserId)
   );
 
   const clientFreelancerProfiles = data?.publicFreelancerProfiles ?? {};
@@ -71,10 +73,22 @@ export default function IndividualClientWorkspace() {
       onClick: () => setTab("proposals"),
     },
     {
+      label: "Sponsored Hackathons",
+      to: "#hackathons",
+      active: tab === "hackathons",
+      onClick: () => setTab("hackathons"),
+    },
+    {
       label: "Post Brief",
       to: "#post",
       active: tab === "post",
       onClick: () => setTab("post"),
+    },
+    {
+      label: "Hiring Overview",
+      to: "#overview",
+      active: tab === "overview",
+      onClick: () => setTab("overview"),
     },
   ];
 
@@ -125,7 +139,11 @@ export default function IndividualClientWorkspace() {
           ? "Projects & Checkout"
           : tab === "proposals"
             ? "Proposals"
-            : "Post Brief"
+            : tab === "hackathons"
+              ? "Sponsored Hackathons"
+              : tab === "overview"
+                ? "Hiring Overview"
+                : "Post Brief"
       }
       navItems={navItems}
     >
@@ -138,7 +156,7 @@ export default function IndividualClientWorkspace() {
             Client Project Workspace
           </h1>
           <p className="mt-1.5 text-sm text-[#59617F]">
-            Manage technical projects with ZENTRIX commission paid at kickoff and the freelancer paid only after approved delivery.
+            Manage technical projects with a 40% upfront payment to ZENTRIX and the freelancer paid only after approved delivery.
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-[#DCE5F5] bg-[#1C2459]">
@@ -162,6 +180,8 @@ export default function IndividualClientWorkspace() {
               ["projects", `Agreements (${clientAgreements.length})`],
               ["proposals", `Proposals (${clientApps.length})`],
               ["post", "Post Brief"],
+              ["hackathons", "Sponsored Hackathons"],
+              ["overview", "Overview"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -229,6 +249,9 @@ export default function IndividualClientWorkspace() {
                     <p className="text-xs font-semibold text-[#6757C8]">
                       Freelancer: {agr.freelancerName} · {agr.status.replaceAll("_", " ")}
                     </p>
+                    <p className="mt-1 font-mono text-xs tabular-nums text-[#59617F]">
+                      Deadline: {agr.agreedDeadline.slice(0, 10)} · Delivery: {agr.deliveryStatus.replaceAll("_", " ")}
+                    </p>
                     <h2 className="mt-1 font-display text-xl font-bold text-[#1C2459]">
                       {agr.jobTitle}
                     </h2>
@@ -275,7 +298,7 @@ export default function IndividualClientWorkspace() {
                 <div className="mt-5 grid gap-4 md:grid-cols-2">
                   <div className="rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
                     <p className="text-xs font-semibold text-[#1C2459]">
-                      ZENTRIX commission · 40% (${agr.upfrontAmount.toLocaleString()})
+                      Upfront payment to ZENTRIX · 40% (${agr.upfrontAmount.toLocaleString()})
                     </p>
                     {upfront?.paidAt ? (
                       <p className="mt-2 text-xs font-semibold text-[#16A34A]">
@@ -291,7 +314,7 @@ export default function IndividualClientWorkspace() {
                         className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C2459] px-3.5 text-xs font-semibold text-white disabled:opacity-45"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
-                        <span>Pay ZENTRIX commission</span>
+                        <span>Pay 40% upfront</span>
                       </button>
                     )}
                   </div>
@@ -300,9 +323,11 @@ export default function IndividualClientWorkspace() {
                     <p className="text-xs font-semibold text-[#1C2459]">
                       Freelancer completion payment · 60% (${agr.completionAmount.toLocaleString()})
                     </p>
-                    {completion?.paidAt ? (
-                      <p className="mt-2 text-xs font-semibold text-[#16A34A]">
-                        Completion payment received · freelancer payout awaiting provider confirmation
+                    {agr.payoutDispatchedAt ? (
+                      <p className="mt-2 text-xs font-semibold text-[#16A34A]">Paid & dispatched to {agr.payoutDestinationLabel}</p>
+                    ) : completion?.paidAt ? (
+                      <p className="mt-2 text-xs font-semibold text-[#D97706]">
+                        Completion payment received · payout {agr.payoutStatus.replaceAll("_", " ")}
                       </p>
                     ) : (
                       <button
@@ -327,17 +352,20 @@ export default function IndividualClientWorkspace() {
                         key={sub.id}
                         className="rounded-lg border border-[#DCE5F5] bg-[#EAF6FF]/40 p-4 text-xs"
                       >
-                        <p className="font-mono font-semibold text-[#1C2459]">
-                          v{sub.version} · {sub.status}
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-mono font-semibold text-[#1C2459]">v{sub.version} · {sub.status.replaceAll("_", " ")}</p>
+                          {safeExternalHref(sub.artifactUrl) && <a href={safeExternalHref(sub.artifactUrl)!} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#6757C8] hover:underline">Inspect Artifact →</a>}
+                        </div>
                         <p className="mt-1.5 text-sm text-[#1C2459]">{sub.message}</p>
                         {sub.status === "SUBMITTED" && (
-                          <div className="mt-3 flex gap-2">
+                          <div className="mt-3 flex flex-col gap-2 border-t border-[#DCE5F5] pt-3 sm:flex-row sm:items-center">
+                            <input type="text" value={reviewNotes[agr.id] ?? ""} onChange={(e) => setReviewNotes((prev) => ({ ...prev, [agr.id]: e.target.value }))} placeholder="Optional review feedback..." className="h-9 flex-1 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs" />
+                            <div className="flex gap-2">
                             <button
                               type="button"
                               onClick={() => {
                                 setError("");
-                                void reviewDelivery(agr.id, { decision: "APPROVED" }).catch(
+                                void reviewDelivery(agr.id, { decision: "APPROVED", reviewNotes: reviewNotes[agr.id] }).catch(
                                   (err) =>
                                     setError(
                                       err instanceof Error
@@ -356,6 +384,7 @@ export default function IndividualClientWorkspace() {
                                 setError("");
                                 void reviewDelivery(agr.id, {
                                   decision: "REVISION_REQUESTED",
+                                  reviewNotes: reviewNotes[agr.id],
                                 }).catch((err) =>
                                   setError(
                                     err instanceof Error
@@ -368,6 +397,7 @@ export default function IndividualClientWorkspace() {
                             >
                               Request Revision
                             </button>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -607,6 +637,34 @@ export default function IndividualClientWorkspace() {
             })
           )}
         </div>
+      )}
+
+      {tab === "overview" && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Project Briefs</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientJobs.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Freelancer Proposals</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientApps.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Project Agreements</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientAgreements.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Contract Volume</p><p className="mt-2 font-mono text-3xl font-bold text-[#6757C8]">USD {clientAgreements.reduce((sum, agreement) => sum + agreement.totalAmount, 0).toLocaleString()}</p></div>
+          </div>
+          <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
+            <h2 className="font-display text-lg font-bold text-[#1C2459]">Posted Project Briefs & Status Controls</h2>
+            <div className="mt-4 divide-y divide-[#DCE5F5]">
+              {clientJobs.map((job) => (
+                <div key={job.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
+                  <div><p className="font-semibold text-[#1C2459]">{job.title}</p><p className="text-xs text-[#59617F]">USD {job.minimumBudget.toLocaleString()} - {job.maximumBudget.toLocaleString()} · {job.applicationsCount} proposals</p></div>
+                  <select aria-label={"Status for " + job.title} value={job.status} onChange={(e) => { setError(""); void updateJobStatus(job.id, e.target.value as "PUBLISHED" | "PAUSED" | "CLOSED").catch((err) => setError(err instanceof Error ? err.message : "Could not update brief status")); }} className="h-9 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs font-semibold">
+                    <option value="PUBLISHED">Published</option><option value="PAUSED">Paused</option><option value="CLOSED">Closed</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "hackathons" && (
+        <HackathonEscrowPanel mode="INDIVIDUAL_CLIENT" onNotice={(msg) => { setError(""); setNotice(msg); }} onError={(msg) => { setNotice(""); setError(msg); }} />
       )}
 
       {tab === "post" && (
