@@ -1119,7 +1119,6 @@ export default function FreelancerWorkspace() {
                     <p className="font-semibold text-[#1C2459]">{acc.recipientLabel}</p>
                     <p className="text-xs text-[#59617F]">
                       Connected {acc.connectedAt.slice(0, 10)}
-                      {acc.stripeAccountId ? ` · ${acc.stripeAccountId}` : ""}
                       {acc.payoneerPayeeId ? ` · ${acc.payoneerPayeeId}` : ""}
                     </p>
                   </div>
