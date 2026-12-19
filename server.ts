@@ -2450,7 +2450,7 @@ async function executeAgreementPayout(
   if (!destinationReady) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((installment) => {
-      if (installment.status === "PAID") installment.status = "HELD";
+      if (installment.stage === "COMPLETION_60" && installment.status === "PAID") installment.status = "HELD";
     });
     return false;
   }
@@ -2612,7 +2612,7 @@ async function executeAgreementPayout(
   agr.payoutReference = payoutRef;
   agr.payoutDestinationLabel = payoutDest.recipientLabel;
   agr.installments.forEach((i) => {
-    if (i.paidAt) i.status = "HELD";
+    if (i.stage === "COMPLETION_60" && i.paidAt) i.status = "HELD";
   });
   addNotification(
     state,
