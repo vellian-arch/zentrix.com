@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, CreditCard } from "lucide-react";
+import HackathonEscrowPanel from "../components/HackathonEscrowPanel";
 import WorkspaceShell from "../components/WorkspaceShell";
 import SafeImage from "../components/SafeImage";
 import CheckoutModal from "../components/CheckoutModal";
@@ -20,7 +21,7 @@ export default function IndividualClientWorkspace() {
     openDispute,
   } = useMarketplace();
 
-  const [tab, setTab] = useState<"projects" | "proposals" | "post">("projects");
+  const [tab, setTab] = useState<"projects" | "proposals" | "post" | "overview" | "hackathons">("projects");
   const [checkoutTarget, setCheckoutTarget] = useState<{
     agreement: ProjectAgreement;
     stage: "UPFRONT_40" | "COMPLETION_60";
@@ -71,10 +72,22 @@ export default function IndividualClientWorkspace() {
       onClick: () => setTab("proposals"),
     },
     {
+      label: "Sponsored Hackathons",
+      to: "#hackathons",
+      active: tab === "hackathons",
+      onClick: () => setTab("hackathons"),
+    },
+    {
       label: "Post Brief",
       to: "#post",
       active: tab === "post",
       onClick: () => setTab("post"),
+    },
+    {
+      label: "Hiring Overview",
+      to: "#overview",
+      active: tab === "overview",
+      onClick: () => setTab("overview"),
     },
   ];
 
@@ -125,7 +138,11 @@ export default function IndividualClientWorkspace() {
           ? "Projects & Checkout"
           : tab === "proposals"
             ? "Proposals"
-            : "Post Brief"
+            : tab === "hackathons"
+              ? "Sponsored Hackathons"
+              : tab === "overview"
+                ? "Hiring Overview"
+                : "Post Brief"
       }
       navItems={navItems}
     >
@@ -162,6 +179,8 @@ export default function IndividualClientWorkspace() {
               ["projects", `Agreements (${clientAgreements.length})`],
               ["proposals", `Proposals (${clientApps.length})`],
               ["post", "Post Brief"],
+              ["hackathons", "Sponsored Hackathons"],
+              ["overview", "Overview"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -228,6 +247,9 @@ export default function IndividualClientWorkspace() {
                   <div>
                     <p className="text-xs font-semibold text-[#6757C8]">
                       Freelancer: {agr.freelancerName} · {agr.status.replaceAll("_", " ")}
+                    </p>
+                    <p className="mt-1 font-mono text-xs tabular-nums text-[#59617F]">
+                      Deadline: {agr.agreedDeadline.slice(0, 10)} · Delivery: {agr.deliveryStatus.replaceAll("_", " ")}
                     </p>
                     <h2 className="mt-1 font-display text-xl font-bold text-[#1C2459]">
                       {agr.jobTitle}
@@ -300,9 +322,11 @@ export default function IndividualClientWorkspace() {
                     <p className="text-xs font-semibold text-[#1C2459]">
                       Freelancer completion payment · 60% (${agr.completionAmount.toLocaleString()})
                     </p>
-                    {completion?.paidAt ? (
-                      <p className="mt-2 text-xs font-semibold text-[#16A34A]">
-                        Completion payment received · freelancer payout awaiting provider confirmation
+                    {agr.payoutDispatchedAt ? (
+                      <p className="mt-2 text-xs font-semibold text-[#16A34A]">Paid & dispatched to {agr.payoutDestinationLabel}</p>
+                    ) : completion?.paidAt ? (
+                      <p className="mt-2 text-xs font-semibold text-[#D97706]">
+                        Completion payment received · payout {agr.payoutStatus.replaceAll("_", " ")}
                       </p>
                     ) : (
                       <button
@@ -607,6 +631,34 @@ export default function IndividualClientWorkspace() {
             })
           )}
         </div>
+      )}
+
+      {tab === "overview" && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Project Briefs</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientJobs.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Freelancer Proposals</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientApps.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Project Agreements</p><p className="mt-2 font-mono text-3xl font-bold text-[#1C2459]">{clientAgreements.length}</p></div>
+            <div className="rounded-xl border border-[#DCE5F5] bg-white p-5"><p className="text-xs text-[#59617F]">Contract Volume</p><p className="mt-2 font-mono text-3xl font-bold text-[#6757C8]">USD {clientAgreements.reduce((sum, agreement) => sum + agreement.totalAmount, 0).toLocaleString()}</p></div>
+          </div>
+          <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
+            <h2 className="font-display text-lg font-bold text-[#1C2459]">Posted Project Briefs & Status Controls</h2>
+            <div className="mt-4 divide-y divide-[#DCE5F5]">
+              {clientJobs.map((job) => (
+                <div key={job.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
+                  <div><p className="font-semibold text-[#1C2459]">{job.title}</p><p className="text-xs text-[#59617F]">USD {job.minimumBudget.toLocaleString()} - {job.maximumBudget.toLocaleString()} · {job.applicationsCount} proposals</p></div>
+                  <select aria-label={"Status for " + job.title} value={job.status} onChange={(e) => { setError(""); void updateJobStatus(job.id, e.target.value as "PUBLISHED" | "PAUSED" | "CLOSED").catch((err) => setError(err instanceof Error ? err.message : "Could not update brief status")); }} className="h-9 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs font-semibold">
+                    <option value="PUBLISHED">Published</option><option value="PAUSED">Paused</option><option value="CLOSED">Closed</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "hackathons" && (
+        <HackathonEscrowPanel mode="INDIVIDUAL_CLIENT" onNotice={(msg) => { setError(""); setNotice(msg); }} onError={(msg) => { setNotice(""); setError(msg); }} />
       )}
 
       {tab === "post" && (
