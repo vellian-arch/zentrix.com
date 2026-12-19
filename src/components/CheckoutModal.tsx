@@ -173,7 +173,7 @@ export default function CheckoutModal({
         <div className="flex items-start justify-between gap-4 border-b border-[#DCE5F5] pb-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B83D0D]">
-              ZENTRIX Escrow Checkout · {gatewayMode}
+              ZENTRIX Secure Payment · {gatewayMode}
             </p>
             <h2
               id="checkout-modal-title"
@@ -184,7 +184,7 @@ export default function CheckoutModal({
                 : pendingCheckout
                   ? `Complete ${pendingCheckout.provider} Hosted Checkout`
                   : stage === "UPFRONT_40"
-                    ? "Fund Kickoff Payment"
+                    ? "Pay ZENTRIX 40% Commission"
                     : "Fund Completion Payment"}
             </h2>
           </div>
@@ -207,7 +207,7 @@ export default function CheckoutModal({
                 : "border-[#DCE5F5] bg-[#F4F7FF] text-[#59617F]"
             }`}
           >
-            01. Kickoff Funding
+            01. ZENTRIX 40% Commission
           </div>
           <div
             className={`rounded-lg border px-3 py-2 ${
@@ -216,7 +216,7 @@ export default function CheckoutModal({
                 : "border-[#DCE5F5] bg-[#F4F7FF] text-[#59617F]"
             }`}
           >
-            02. Completion Funding
+            02. Freelancer 60% Completion Payment
           </div>
         </div>
 
@@ -265,7 +265,7 @@ export default function CheckoutModal({
                 Step 1: Authorize ${amount.toLocaleString()} {agreement.currency} on {pendingCheckout.provider}
               </p>
               <p className="mt-1.5 text-xs leading-5 text-[#59617F]">
-                Session <span className="font-mono font-semibold text-[#1C2459]">{pendingCheckout.referenceId}</span> is ready. Complete payment on {pendingCheckout.provider} and ZENTRIX will automatically verify, settle, and dispatch payouts.
+                Session <span className="font-mono font-semibold text-[#1C2459]">{pendingCheckout.referenceId}</span> is ready. Complete payment on {pendingCheckout.provider}. {stage === "UPFRONT_40" ? "This 40% payment is ZENTRIX's platform commission; it is not paid to the freelancer." : "This is the freelancer's 60% share and is payable only after the client has approved completed delivery."}
               </p>
               {safeExternalHref(pendingCheckout.url) && (
                 <a
@@ -436,8 +436,8 @@ export default function CheckoutModal({
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#16A34A]" />
               <span>
                 {isLiveProvider
-                  ? "Hosted checkout redirects securely to your selected payment gateway and triggers automatic payout settlement on completion."
-                  : "Escrow funds settle cleanly via verified webhook with full fee reconciliation."}
+                  ? "Hosted checkout securely collects the payment. The freelancer's 60% is not released until delivery approval."
+                  : "ZENTRIX receives its 40% commission at kickoff. The freelancer receives no kickoff payment; the full 60% is payable only after approved delivery."}
               </span>
             </div>
 
@@ -467,7 +467,7 @@ export default function CheckoutModal({
                   <>
                     <CreditCard className="h-4 w-4" />
                     <span>
-                      Authorize ${amount.toLocaleString()} via {provider}
+                      {stage === "UPFRONT_40" ? "Pay ZENTRIX commission" : "Pay freelancer completion amount"} · ${amount.toLocaleString()} via {provider}
                     </span>
                     <CheckCircle2 className="h-4 w-4 text-[#1C2459]" />
                   </>
