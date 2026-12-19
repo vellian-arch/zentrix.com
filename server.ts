@@ -2333,8 +2333,17 @@ function recordAgreementPayoutResult(
   ) {
     return false;
   }
-  if (amount !== undefined && Math.round(amount * 100) !== Math.round(agr.freelancerNetPayout * 100)) {
-    return false;
+  if (amount !== undefined) {
+    const currencyCode = (currency || agr.currency).toLowerCase();
+    const exponent = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"].includes(currencyCode)
+      ? 0
+      : ["bhd", "jod", "kwd", "omr", "tnd"].includes(currencyCode)
+        ? 3
+        : 2;
+    const scale = 10 ** exponent;
+    if (Math.round(amount * scale) !== Math.round(agr.freelancerNetPayout * scale)) {
+      return false;
+    }
   }
   if (currency && currency.toUpperCase() !== agr.currency.toUpperCase()) {
     return false;
