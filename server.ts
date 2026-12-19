@@ -2650,7 +2650,7 @@ async function executeHackathonWinnerPayouts(
     const awardAmount = winner.netWinnerPayout ?? 0;
     winner.payoutStatus = "PENDING";
     winner.payoutAttemptReference = attemptReference;
-    winner.payoutReference = null;
+    delete winner.payoutReference;
     winner.payoutDestinationLabel = participantRail.recipientLabel;
     winner.paidAt = null;
 
@@ -2670,7 +2670,7 @@ async function executeHackathonWinnerPayouts(
       });
 
       // A verified webhook may have arrived while the request was in flight.
-      if (winner.payoutStatus !== "DISPATCHED") {
+      if ((winner.payoutStatus as HackathonSubmissionEntry["payoutStatus"]) !== "DISPATCHED") {
         winner.payoutReference = po.payoutId;
         winner.payoutStatus = "PENDING";
       }
