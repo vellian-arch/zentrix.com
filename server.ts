@@ -188,7 +188,7 @@ function saveAuthSecrets(secrets: AuthSecretsStore): Promise<void> {
     return Promise.resolve();
   }
   const payload = JSON.stringify(secrets);
-  authWriteQueue = authWriteQueue.then(async () => {
+  authWriteQueue = authWriteQueue.catch(() => undefined).then(async () => {
     await databasePool!.query(
       `INSERT INTO zentrix_runtime_documents (document_key, payload, updated_at)
        VALUES ('authentication', $1::jsonb, now())
@@ -1912,7 +1912,7 @@ async function saveStore(state: StoreState): Promise<void> {
     return;
   }
   const payload = JSON.stringify(state);
-  storeWriteQueue = storeWriteQueue.then(async () => {
+  storeWriteQueue = storeWriteQueue.catch(() => undefined).then(async () => {
     await databasePool!.query(
       `INSERT INTO zentrix_runtime_documents (document_key, payload, updated_at)
        VALUES ('marketplace', $1::jsonb, now())
@@ -2001,11 +2001,13 @@ async function initializePostgresPersistence(): Promise<void> {
     runtimeAuthSecrets = createEmptyAuthSecrets();
   }
 
-  if (!runtimeAuthSecrets.sessionSigningKey || runtimeAuthSecrets.sessionSigningKey.length < 32) {
-    runtimeAuthSecrets.sessionSigningKey = crypto.randomBytes(32).toString("hex");
-    await saveAuthSecrets(runtimeAuthSecrets);
+  const authSecrets = runtimeAuthSecrets ?? createEmptyAuthSecrets();
+  runtimeAuthSecrets = authSecrets;
+  if (!authSecrets.sessionSigningKey || authSecrets.sessionSigningKey.length < 32) {
+    authSecrets.sessionSigningKey = crypto.randomBytes(32).toString("hex");
+    await saveAuthSecrets(authSecrets);
   } else if (authResult.rows.length === 0) {
-    await saveAuthSecrets(runtimeAuthSecrets);
+    await saveAuthSecrets(authSecrets);
   }
 
   console.log("ZENTRIX PostgreSQL persistence initialized successfully.");
