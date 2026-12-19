@@ -2316,16 +2316,21 @@ function recordAgreementPayoutResult(
   referenceId: string,
   providerEventId: string,
   outcome: "SUCCEEDED" | "FAILED",
+  attemptReference?: string,
   amount?: number,
   currency?: string
 ): boolean {
-  if (state.webhookEvents.some((ev) => ev.providerEventId === providerEventId)) {
+  if (state.webhookEvents.some((ev) => ev.provider === provider && ev.providerEventId === providerEventId)) {
     return false;
   }
   if (
     agr.payoutStatus !== "PENDING" ||
-    !agr.payoutReference ||
-    agr.payoutReference !== referenceId
+    !(
+      agr.payoutReference === referenceId ||
+      (!agr.payoutReference &&
+        Boolean(attemptReference) &&
+        agr.payoutAttemptReference === attemptReference)
+    )
   ) {
     return false;
   }
@@ -2353,6 +2358,7 @@ function recordAgreementPayoutResult(
   if (outcome === "FAILED") {
     agr.payoutStatus = "FAILED";
     agr.payoutReference = null;
+    agr.payoutAttemptReference = null;
     addNotification(
       state,
       "Freelancer payout failed",
@@ -2365,6 +2371,8 @@ function recordAgreementPayoutResult(
 
   agr.status = "COMPLETED";
   agr.payoutStatus = "DISPATCHED";
+  agr.payoutReference = referenceId;
+  agr.payoutAttemptReference = null;
   agr.payoutDispatchedAt = now;
   agr.installments.forEach((installment) => {
     if (installment.paidAt) {
@@ -2444,7 +2452,12 @@ async function executeAgreementPayout(
 
   const now = new Date().toISOString();
   const payoutAttempt = (agr.payoutAttempt ?? 0) + 1;
+  const payoutAttemptReference = `${agr.id}_${payoutAttempt}`;
   agr.payoutAttempt = payoutAttempt;
+  agr.payoutAttemptReference = payoutAttemptReference;
+  agr.payoutReference = null;
+  agr.payoutStatus = "PENDING";
+  agr.payoutDestinationLabel = payoutDest.recipientLabel;
   let payoutRef = `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
@@ -2458,6 +2471,7 @@ async function executeAgreementPayout(
           metadata: {
             agreementId: agr.id,
             freelancerId: agr.freelancerId,
+            payoutAttemptReference,
           },
           idempotencyKey: `zentrix-${agr.id}-payout-${payoutAttempt}`,
         });
@@ -2491,7 +2505,7 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceKey: `${agr.id}_${payoutAttempt}`,
+          referenceKey: payoutAttemptReference,
           settingMode: state.platformSettings.paypalMode,
         });
         payoutRef = batch.batchId;
@@ -2516,7 +2530,7 @@ async function executeAgreementPayout(
           amountUsd: agr.freelancerNetPayout,
           currency: agr.currency,
           description: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceId: `${agr.id}_${payoutAttempt}`,
+          referenceId: payoutAttemptReference,
           settingMode: state.platformSettings.payoneerMode,
         });
         payoutRef = po.payoutId;
@@ -2538,27 +2552,14 @@ async function executeAgreementPayout(
       }
     }
   } catch (err) {
-    agr.payoutStatus = "FAILED";
-    state.webhookEvents.unshift({
-      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-      provider: payoutDest.provider,
-      eventType:
-        payoutDest.provider === "STRIPE"
-          ? "transfer.failed"
-          : payoutDest.provider === "PAYONEER"
-            ? "PAYONEER.PAYOUT.FAILED"
-            : "PAYMENT.PAYOUTS-ITEM.FAILED",
-      agreementId: agr.id,
-      referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
-      amount: agr.freelancerNetPayout,
-      currency: agr.currency,
-      status: "RETRY_QUEUED",
-      receivedAt: now,
-    });
+    // A timeout or transport error can happen after the provider has accepted
+    // the request. Keep this attempt pending and reconcile by its stable
+    // idempotency/reference key instead of risking a second transfer.
+    agr.payoutStatus = "PENDING";
     addNotification(
       state,
-      "Payout dispatch queued for retry",
-      `Gateway payout for ${agr.jobTitle} encountered a transient error and was queued for retry.`,
+      "Payout awaiting provider reconciliation",
+      `The provider response for ${agr.jobTitle} was inconclusive. The payout is held pending a verified webhook or provider reconciliation; it will not be submitted again automatically.`,
       "PAYMENT",
       [agr.freelancerId]
     );
