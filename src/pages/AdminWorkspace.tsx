@@ -1227,12 +1227,6 @@ export default function AdminWorkspace() {
             <div className="space-y-2 rounded-lg border border-[#DCE5F5] bg-white p-3.5 text-xs">
               <p className="font-semibold text-[#1C2459]">Webhook Endpoint URLs</p>
               <p className="break-all font-mono text-[11px] text-[#59617F]">
-                Stripe:{" "}
-                <span className="text-[#1C2459]">
-                  {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/stripe
-                </span>
-              </p>
-              <p className="break-all font-mono text-[11px] text-[#59617F]">
                 PayPal:{" "}
                 <span className="text-[#1C2459]">
                   {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/paypal
@@ -1245,7 +1239,7 @@ export default function AdminWorkspace() {
                 </span>
               </p>
               <p className="pt-1 text-[11px] text-[#59617F]">
-                Required Secrets:                 <span className="font-mono">PAYPAL_CLIENT_ID</span>,{" "}
+                Required Secrets: <span className="font-mono">PAYPAL_CLIENT_ID</span>,{" "}
                 <span className="font-mono">PAYPAL_CLIENT_SECRET</span>,{" "}
                 <span className="font-mono">PAYPAL_WEBHOOK_ID</span>,{" "}
                 <span className="font-mono">PAYONEER_CLIENT_ID</span>,{" "}
