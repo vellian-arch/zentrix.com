@@ -3367,6 +3367,7 @@ async function startServer() {
           transaction_id?: string;
           client_reference_id?: string;
           reference_id?: string;
+          event_id?: string;
           payee_id?: string;
           status?: string;
           metadata?: Record<string, string>;
