@@ -13,6 +13,7 @@ const tempRoot = await mkdtemp(path.join(tmpdir(), "zentrix-api-smoke-"));
 const sentEmails = [];
 const emailServer = new SMTPServer({
   authOptional: false,
+  allowInsecureAuth: true,
   disabledCommands: ["STARTTLS"],
   onAuth(auth, _session, callback) {
     if (auth.username === "smoke-user" && auth.password === "smoke-password") {
