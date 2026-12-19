@@ -1336,19 +1336,7 @@ function createSeedState(): StoreState {
     },
   ];
 
-  const payoutAccounts = [
-    {
-      id: "pay_1",
-      userId: "user_freelancer_1",
-      provider: "PAYPAL" as const,
-      status: "ENABLED" as const,
-      recipientLabel: " (DE · USD)",
-      country: "DE",
-      currency: "USD",
-      payoutsEnabled: true,
-      connectedAt: "2026-11-10T09:00:00Z",
-    },
-  ];
+  const payoutAccounts = [];
 
   const disputes: PaymentDispute[] = [
     {
@@ -2604,12 +2592,7 @@ async function executeHackathonWinnerPayouts(
       state.webhookEvents.unshift({
         id: `wh_${crypto.randomBytes(3).toString("hex")}`,
         provider,
-        eventType:
-          provider === ""
-            ? "transfer.failed"
-            : provider === "PAYONEER"
-              ? "PAYONEER.PAYOUT.FAILED"
-              : "PAYMENT.PAYOUTS-ITEM.FAILED",
+        eventType: "PAYONEER.PAYOUT.FAILED",
         agreementId: hack.id,
         referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
         amount: awardAmount,
@@ -4410,9 +4393,8 @@ async function startServer() {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
-    const { provider, sessionId, orderId } = req.body as {
+    const { provider, orderId } = req.body as {
       provider?: PaymentProvider;
-      sessionId?: string;
       orderId?: string;
     };
 
