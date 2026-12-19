@@ -35,7 +35,7 @@ export default function HackathonEscrowPanel({
 
   const [busy, setBusy] = useState(false);
   const [fundingTarget, setFundingTarget] = useState<HackathonEvent | null>(null);
-  const [fundingProvider, setFundingProvider] = useState<PaymentProvider>("STRIPE");
+  const [fundingProvider, setFundingProvider] = useState<PaymentProvider>("PAYPAL");
   const [pendingFundingCheckout, setPendingFundingCheckout] = useState<{
     url: string;
     referenceId: string;
@@ -173,11 +173,6 @@ export default function HackathonEscrowPanel({
     try {
       await confirmGatewayPayment({
         provider: pendingFundingCheckout.provider,
-        sessionId:
-          pendingFundingCheckout.provider === "STRIPE" ||
-          pendingFundingCheckout.provider === "PAYONEER"
-            ? pendingFundingCheckout.referenceId
-            : undefined,
         orderId:
           pendingFundingCheckout.provider === "PAYPAL"
             ? pendingFundingCheckout.referenceId
@@ -202,11 +197,6 @@ export default function HackathonEscrowPanel({
       try {
         await confirmGatewayPayment({
           provider: pendingFundingCheckout.provider,
-          sessionId:
-            pendingFundingCheckout.provider === "STRIPE" ||
-            pendingFundingCheckout.provider === "PAYONEER"
-              ? pendingFundingCheckout.referenceId
-              : undefined,
           orderId:
             pendingFundingCheckout.provider === "PAYPAL"
               ? pendingFundingCheckout.referenceId
@@ -698,42 +688,11 @@ export default function HackathonEscrowPanel({
                     : `Deposit the full $${fundingTarget.prizePool.toLocaleString()} prize pool to ZENTRIX escrow. After weighted judging criteria are scored, ZENTRIX automatically dispatches awards to winners.`}
                 </p>
 
-                <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {(["STRIPE", "PAYPAL", "PAYONEER"] as const).map((prov) => {
-                    const configured =
-                      prov === "STRIPE"
-                        ? Boolean(data?.gatewayStatus?.stripeConfigured)
-                        : prov === "PAYONEER"
-                          ? Boolean(data?.gatewayStatus?.payoneerConfigured)
-                          : Boolean(data?.gatewayStatus?.paypalConfigured);
-                    const isLiveMode =
-                      prov === "STRIPE"
-                        ? (data?.platformSettings?.stripeMode ?? "LIVE") === "LIVE"
-                        : prov === "PAYONEER"
-                          ? (data?.platformSettings?.payoneerMode ?? "LIVE") === "LIVE"
-                          : (data?.platformSettings?.paypalMode ?? "LIVE") === "LIVE";
-                    return (
-                      <button
-                        key={prov}
-                        type="button"
-                        onClick={() => setFundingProvider(prov)}
-                        className={`rounded-xl border p-3.5 text-left text-xs font-semibold transition-colors ${
-                          fundingProvider === prov
-                            ? "border-[#1C2459] bg-[#EAF6FF] text-[#1C2459]"
-                            : "border-[#DCE5F5] text-[#59617F]"
-                        }`}
-                      >
-                        <p className="font-bold text-[#1C2459]">{prov}</p>
-                        <p className="mt-0.5 font-normal text-[#59617F]">
-                          {configured
-                            ? "Live Checkout Ready"
-                            : isLiveMode
-                              ? "Awaiting Secrets"
-                              : "Sandbox Mode"}
-                        </p>
-                      </button>
-                    );
-                  })}
+                <div className="mt-5 rounded-xl border border-[#1C2459] bg-[#EAF6FF] p-3.5 text-xs">
+                  <p className="font-bold text-[#1C2459]">PayPal sponsor funding</p>
+                  <p className="mt-1 text-[#59617F]">
+                    Sponsors fund the prize pool through PayPal. Winners receive awards through Payoneer after judging and payout verification.
+                  </p>
                 </div>
 
                 <div className="mt-6 flex justify-end gap-3">

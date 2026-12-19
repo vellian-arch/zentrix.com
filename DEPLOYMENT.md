@@ -14,7 +14,7 @@ The active Express application currently uses a compatibility JSONB document sto
 
 A fresh runtime database starts with an empty marketplace (no fictional demo freelancers, companies, jobs, applications, hackathons, or sample payment records), plus a single Admin operator account. Set `ZENTRIX_ADMIN_EMAIL` and `ZENTRIX_ADMIN_PASSCODE` in Render Environment. If the Admin passcode is not configured, use the application's first-run Admin setup flow.
 
-The first-run payment modes are SANDBOX. Keep Stripe, PayPal and Payoneer in test mode until checkout, webhook signature verification, duplicate-event handling, completion approval, and automatic payout release have all passed end-to-end tests. ZENTRIX's commission remains fixed at 40%; the freelancer allocation remains 60%; the freelancer payout must remain held until completion and explicit client approval.
+The first-run payment modes are SANDBOX. Keep PayPal and Payoneer in sandbox mode until checkout, webhook signature verification, duplicate-event handling, completion approval, and automatic payout release have all passed end-to-end tests. PayPal is used for customer collections only; Payoneer is used for freelancer and hackathon-winner payouts only. ZENTRIX's commission remains fixed at 40%; the freelancer allocation remains 60%; the freelancer payout must remain held until completion and explicit client approval.
 
 **Run one Render instance for now.** The current compatibility store loads the JSONB document into process memory and persists complete state snapshots. It is durable across restarts and redeploys, but is not yet designed for multiple application instances writing concurrently.
 

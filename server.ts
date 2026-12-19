@@ -26,26 +26,15 @@ import type {
 import {
   capturePayPalOrder,
   checkPayoneerPayeeReady,
-  checkStripeConnectAccountReady,
-  constructStripeWebhookEvent,
   createOrResumePayoneerPayeeOnboarding,
-  createOrResumeStripeExpressOnboarding,
-  createPayoneerCheckoutSession,
   createPayPalOrder,
-  createStripeCheckoutSession,
   dispatchPayoneerPayout,
-  dispatchPayPalPayout,
-  dispatchStripeTransfer,
   getPaymentGatewayStatus,
   isPayoneerConfigured,
   isPayoneerWebhookConfigured,
   isPayPalConfigured,
   isPayPalWebhookConfigured,
-  isStripeConfigured,
-  isStripeWebhookConfigured,
   resolveAppBaseUrl,
-  retrievePayoneerCheckoutSession,
-  retrieveStripeCheckoutSession,
   sanitizeReturnPath,
   verifyPayoneerWebhookSignature,
   verifyPayPalWebhookSignature,
@@ -633,7 +622,6 @@ function isSafeHttpUrl(raw?: string | null): boolean {
 }
 
 function estimateFee(amount: number, provider: PaymentProvider): number {
-  if (provider === "STRIPE") return Math.round(amount * 0.029 + 0.3);
   if (provider === "PAYONEER") return Math.round(amount * 0.03 + 0.35);
   return Math.round(amount * 0.034 + 0.49);
 }
@@ -848,7 +836,7 @@ function createSeedState(): StoreState {
       slug: "nestjs-payout-ledger-hardening",
       title: "Multi-Currency Payout Ledger & Webhook Hardening",
       summary:
-        "Audit and harden idempotent Stripe Connect and PayPal batch payout pipelines with automated reconciliation checks.",
+        "Audit and harden idempotent  and PayPal batch payout pipelines with automated reconciliation checks.",
       description:
         "We are expanding our automated marketplace payout engine to support multi-currency settlements across 18 countries. Scope includes idempotency key enforcement, dead-letter webhook replay, and deterministic fee ledger reconciliation.",
       discipline: "Backend & API Architecture",
@@ -861,7 +849,7 @@ function createSeedState(): StoreState {
       currency: "USD",
       salaryPeriod: "FIXED_PROJECT",
       status: "PUBLISHED",
-      requiredSkills: ["NestJS", "PostgreSQL", "Stripe Connect", "Node.js"],
+      requiredSkills: ["NestJS", "PostgreSQL", "", "Node.js"],
       ownerType: "COMPANY",
       organizationId: "org_nordkapp",
       organizationName: "Nordkapp Systems",
@@ -995,7 +983,7 @@ function createSeedState(): StoreState {
       { id: "sk_2", name: "React & Next.js", proficiency: "EXPERT" as const, yearsExperience: 7, verified: true },
       { id: "sk_3", name: "NestJS / Node.js", proficiency: "ADVANCED" as const, yearsExperience: 6, verified: true },
       { id: "sk_4", name: "PostgreSQL & Prisma", proficiency: "ADVANCED" as const, yearsExperience: 5, verified: false },
-      { id: "sk_5", name: "Stripe Connect", proficiency: "ADVANCED" as const, yearsExperience: 4, verified: true },
+      { id: "sk_5", name: "", proficiency: "ADVANCED" as const, yearsExperience: 4, verified: true },
     ],
     portfolio: [
       {
@@ -1020,10 +1008,10 @@ function createSeedState(): StoreState {
         id: "port_2",
         title: "EscrowFlow Milestone Engine",
         summary:
-          "Two-party agreement state machine supporting 40/60 split installments, Stripe Connect transfers, and signed delivery artifacts.",
+          "Two-party agreement state machine supporting 40/60 split installments,  transfers, and signed delivery artifacts.",
         role: "Backend & Payments Engineer",
         discipline: "Fintech & Payments",
-        stack: ["NestJS", "PostgreSQL", "Stripe Connect", "PayPal Payouts"],
+        stack: ["NestJS", "PostgreSQL", "", "PayPal Payouts"],
         repositoryUrl: "https://github.com/zentrix-showcase/escrowflow-engine",
         metrics: "Zero reconciliation drift across 4,200+ settled contracts",
         stars: 218,
@@ -1104,7 +1092,7 @@ function createSeedState(): StoreState {
       currency: "USD",
       estimatedDays: 20,
       coverNote:
-        "Built idempotent Stripe Connect and PayPal batch payout pipelines with automated webhook signature verification and fee reconciliation.",
+        "Built idempotent  and PayPal batch payout pipelines with automated webhook signature verification and fee reconciliation.",
       status: "SHORTLISTED" as ApplicationStatus,
       submittedAt: "2026-12-13T09:00:00Z",
       updatedAt: "2026-12-14T16:10:00Z",
@@ -1254,7 +1242,7 @@ function createSeedState(): StoreState {
           processingFee: 49,
           currency: "USD",
           status: "PAID",
-          provider: "STRIPE",
+          provider: "PAYPAL",
           transactionRef: "cs_test_a19f02e8",
           paidAt: "2026-12-15T12:05:00Z",
           releasedAt: null,
@@ -1322,7 +1310,7 @@ function createSeedState(): StoreState {
           processingFee: 111,
           currency: "USD",
           status: "HELD",
-          provider: "STRIPE",
+          provider: "PAYPAL",
           transactionRef: "cs_test_k93b12c1",
           paidAt: "2026-12-10T11:00:00Z",
           releasedAt: null,
@@ -1335,7 +1323,7 @@ function createSeedState(): StoreState {
           processingFee: 165,
           currency: "USD",
           status: "HELD",
-          provider: "STRIPE",
+          provider: "PAYPAL",
           transactionRef: "cs_test_k93b99f4",
           paidAt: "2026-12-14T17:00:00Z",
           releasedAt: null,
@@ -1347,19 +1335,7 @@ function createSeedState(): StoreState {
     },
   ];
 
-  const payoutAccounts = [
-    {
-      id: "pay_1",
-      userId: "user_freelancer_1",
-      provider: "STRIPE" as const,
-      status: "ENABLED" as const,
-      recipientLabel: "Stripe Connect (DE · USD)",
-      country: "DE",
-      currency: "USD",
-      payoutsEnabled: true,
-      connectedAt: "2026-11-10T09:00:00Z",
-    },
-  ];
+  const payoutAccounts: StoreState["payoutAccounts"] = [];
 
   const disputes: PaymentDispute[] = [
     {
@@ -1391,7 +1367,7 @@ function createSeedState(): StoreState {
   const webhookEvents = [
     {
       id: "wh_1",
-      provider: "STRIPE" as const,
+      provider: "PAYPAL" as const,
       eventType: "checkout.session.completed",
       agreementId: "agr_2",
       referenceId: "cs_test_a19f02e8",
@@ -1402,7 +1378,7 @@ function createSeedState(): StoreState {
     },
     {
       id: "wh_2",
-      provider: "STRIPE" as const,
+      provider: "PAYPAL" as const,
       eventType: "checkout.session.completed",
       agreementId: "agr_3",
       referenceId: "cs_test_k93b99f4",
@@ -1454,7 +1430,7 @@ function createSeedState(): StoreState {
       ],
       participantsCount: 148,
       sponsorEscrowStatus: "FUNDED_TO_ZENTRIX",
-      sponsorFundingProvider: "STRIPE",
+      sponsorFundingProvider: "PAYPAL",
       sponsorTransactionRef: "cs_hack_verve_25k",
       sponsorFundedAt: "2026-12-09T14:00:00Z",
       platformCommissionPercentage: 40,
@@ -1608,7 +1584,7 @@ function createSeedState(): StoreState {
       ],
       participantsCount: 210,
       sponsorEscrowStatus: "WINNERS_PAID",
-      sponsorFundingProvider: "STRIPE",
+      sponsorFundingProvider: "PAYPAL",
       sponsorTransactionRef: "cs_hack_solis_10k",
       sponsorFundedAt: "2026-10-28T09:00:00Z",
       platformCommissionPercentage: 40,
@@ -1636,7 +1612,7 @@ function createSeedState(): StoreState {
           netWinnerPayout: 3600,
           payoutStatus: "DISPATCHED",
           payoutReference: "po_hack_91b2a1",
-          payoutDestinationLabel: "Stripe Connect (DE · USD)",
+          payoutDestinationLabel: " (DE · USD)",
           paidAt: "2026-11-17T12:00:00Z",
         },
         {
@@ -1669,7 +1645,6 @@ function createSeedState(): StoreState {
     currentUserId: "",
     platformSettings: {
       automaticPayoutsEnabled: true,
-      stripeMode: "LIVE",
       paypalMode: "LIVE",
       payoneerMode: "LIVE",
       platformCommissionRate: 40,
@@ -1711,7 +1686,6 @@ function createEmptyState(): StoreState {
     currentUserId: "",
     platformSettings: {
       automaticPayoutsEnabled: true,
-      stripeMode: "SANDBOX",
       paypalMode: "SANDBOX",
       payoneerMode: "SANDBOX",
       platformCommissionRate: 40,
@@ -1808,6 +1782,89 @@ function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | u
     if (found) return found;
   }
   return state.freelancerProfile?.portfolio.find((p) => p.id === itemId);
+}
+
+function removeLegacyStripeData(state: StoreState): boolean {
+  let changed = false;
+  const settings = state.platformSettings as (StoreState["platformSettings"] & {
+    stripeMode?: unknown;
+  }) | undefined;
+  if (settings && "stripeMode" in settings) {
+    delete settings.stripeMode;
+    changed = true;
+  }
+
+  state.payoutAccounts = (state.payoutAccounts ?? []).filter((account) => {
+    if ((account.provider as string) === "STRIPE") {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  state.webhookEvents = (state.webhookEvents ?? []).filter((event) => {
+    if ((event.provider as string) === "STRIPE") {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  for (const agreement of state.agreements ?? []) {
+    for (const installment of agreement.installments ?? []) {
+      if ((installment.provider as string | undefined) === "STRIPE") {
+        delete installment.provider;
+        changed = true;
+      }
+    }
+    if (agreement.payoutDestinationLabel?.toLowerCase().includes("stripe")) {
+      agreement.payoutDestinationLabel = null;
+      changed = true;
+    }
+  }
+
+  for (const hackathon of state.hackathons ?? []) {
+    if ((hackathon.sponsorFundingProvider as string | undefined) === "STRIPE") {
+      delete hackathon.sponsorFundingProvider;
+      changed = true;
+    }
+    let unverifiedWinnerPayoutFound = false;
+    for (const entry of hackathon.entries ?? []) {
+      if (entry.payoutDestinationLabel?.toLowerCase().includes("stripe")) {
+        entry.payoutDestinationLabel = "Historical payout destination";
+        changed = true;
+      }
+
+      // Older code treated a successful dispatch API response as proof of
+      // payment and wrote a synthetic COMPLETED event without a provider event
+      // ID. Reopen those records for reconciliation instead of showing winners
+      // as paid without verified Payoneer confirmation.
+      const syntheticCompletion = (state.webhookEvents ?? []).find(
+        (event) =>
+          event.provider === "PAYONEER" &&
+          event.agreementId === hackathon.id &&
+          event.referenceId === entry.payoutReference &&
+          event.eventType === "PAYONEER.PAYOUT.COMPLETED" &&
+          !event.providerEventId
+      );
+      if (entry.payoutStatus === "DISPATCHED" && syntheticCompletion) {
+        entry.payoutStatus = "PENDING";
+        entry.payoutAttemptReference ??= `${hackathon.id}_${entry.id}`;
+        entry.paidAt = null;
+        syntheticCompletion.eventType = "PAYONEER.PAYOUT.AWAITING_RECONCILIATION";
+        syntheticCompletion.status = "RETRY_QUEUED";
+        unverifiedWinnerPayoutFound = true;
+        changed = true;
+      }
+    }
+    if (unverifiedWinnerPayoutFound) {
+      hackathon.sponsorEscrowStatus = "PAYOUT_HELD";
+      hackathon.winnersPaidAt = null;
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function loadStore(): StoreState {
@@ -1916,7 +1973,9 @@ function loadStore(): StoreState {
           };
         });
       }
+      const migratedLegacyProviders = removeLegacyStripeData(parsed);
       ensureUserMaps(parsed);
+      if (migratedLegacyProviders) writeJsonAtomically(STORE_FILE, parsed);
       return parsed;
   }
   const seed = createSeedState();
@@ -1981,8 +2040,10 @@ async function initializePostgresPersistence(): Promise<void> {
     if (!runtimeStore || !Array.isArray(runtimeStore.users) || !Array.isArray(runtimeStore.jobs)) {
       throw new Error("The PostgreSQL marketplace document is invalid. Refusing to replace it.");
     }
+    const migratedLegacyProviders = removeLegacyStripeData(runtimeStore);
     ensureUserMaps(runtimeStore);
     if (runtimeStore.platformSettings) runtimeStore.platformSettings.platformCommissionRate = 40;
+    if (migratedLegacyProviders) await saveStore(runtimeStore);
   } else {
     const initialState = createEmptyState();
     const inserted = await databasePool.query(
@@ -2231,12 +2292,7 @@ function applyAgreementInstallmentPayment(
     state.webhookEvents.unshift({
       id: `wh_${crypto.randomBytes(3).toString("hex")}`,
       provider,
-      eventType:
-        provider === "STRIPE"
-          ? "checkout.session.completed"
-          : provider === "PAYONEER"
-            ? "PAYONEER.CHECKOUT.COMPLETED"
-            : "PAYMENT.CAPTURE.COMPLETED",
+      eventType: "PAYMENT.CAPTURE.COMPLETED",
       agreementId: agr.id,
       referenceId: txRef,
       amount: installment.amount,
@@ -2284,12 +2340,7 @@ function applyHackathonFunding(
     state.webhookEvents.unshift({
       id: `wh_${crypto.randomBytes(3).toString("hex")}`,
       provider,
-      eventType:
-        provider === "STRIPE"
-          ? "checkout.session.completed"
-          : provider === "PAYONEER"
-            ? "PAYONEER.CHECKOUT.COMPLETED"
-            : "PAYMENT.CAPTURE.COMPLETED",
+      eventType: "PAYMENT.CAPTURE.COMPLETED",
       agreementId: hack.id,
       referenceId: txRef,
       amount: hack.prizePool,
@@ -2430,7 +2481,7 @@ async function executeAgreementPayout(
     return false;
   }
   const payoutDest = state.payoutAccounts.find(
-    (p) => p.userId === agr.freelancerId && p.payoutsEnabled
+    (p) => p.userId === agr.freelancerId && p.provider === "PAYONEER" && p.payoutsEnabled
   );
   if (!payoutDest || !state.platformSettings.automaticPayoutsEnabled) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
@@ -2440,13 +2491,7 @@ async function executeAgreementPayout(
     return false;
   }
 
-  const freelancerAccount = state.users.find((user) => user.id === agr.freelancerId);
-  const destinationReady =
-    payoutDest.provider === "STRIPE"
-      ? Boolean(payoutDest.stripeAccountId)
-      : payoutDest.provider === "PAYPAL"
-        ? Boolean(payoutDest.paypalEmail || freelancerAccount?.email)
-        : Boolean(payoutDest.payoneerPayeeId);
+  const destinationReady = Boolean(payoutDest.payoneerPayeeId);
   if (!destinationReady) {
     agr.payoutStatus = "HELD_NO_DESTINATION";
     agr.installments.forEach((installment) => {
@@ -2455,12 +2500,7 @@ async function executeAgreementPayout(
     return false;
   }
 
-  const webhookReady =
-    payoutDest.provider === "STRIPE"
-      ? isStripeWebhookConfigured()
-      : payoutDest.provider === "PAYPAL"
-        ? isPayPalWebhookConfigured()
-        : isPayoneerConfigured() && isPayoneerWebhookConfigured();
+  const webhookReady = isPayoneerConfigured() && isPayoneerWebhookConfigured();
   if (!webhookReady) {
     agr.payoutStatus = "FAILED";
     agr.installments.forEach((installment) => {
@@ -2489,69 +2529,7 @@ async function executeAgreementPayout(
   let payoutRef = `po_${crypto.randomBytes(4).toString("hex")}`;
 
   try {
-    if (payoutDest.provider === "STRIPE") {
-      if (isStripeConfigured() && payoutDest.stripeAccountId) {
-        const transfer = await dispatchStripeTransfer({
-          amountUsd: agr.freelancerNetPayout,
-          currency: agr.currency,
-          destinationAccountId: payoutDest.stripeAccountId,
-          transferGroup: agr.id,
-          metadata: {
-            agreementId: agr.id,
-            freelancerId: agr.freelancerId,
-            payoutAttemptReference,
-          },
-          idempotencyKey: `zentrix-${agr.id}-payout-${payoutAttempt}`,
-        });
-        payoutRef = transfer.transferId;
-      } else if (state.platformSettings.stripeMode === "LIVE") {
-        agr.payoutStatus = payoutDest.stripeAccountId ? "FAILED" : "HELD_NO_DESTINATION";
-        agr.installments.forEach((i) => {
-          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
-        });
-        addNotification(
-          state,
-          "Live Stripe payout held",
-          !isStripeConfigured()
-            ? `Payout for ${agr.jobTitle} is held: configure STRIPE_SECRET_KEY in Secrets to enable automatic transfers.`
-            : `Payout for ${agr.jobTitle} is held until freelancer completes Stripe Connect Express onboarding.`,
-          "PAYMENT",
-          [agr.freelancerId]
-        );
-        return false;
-      }
-    } else if (payoutDest.provider === "PAYPAL") {
-      if (isPayPalConfigured()) {
-        const freelancerUser = state.users.find((u) => u.id === agr.freelancerId);
-        const recipientEmail = payoutDest.paypalEmail || freelancerUser?.email;
-        if (!recipientEmail) {
-          agr.payoutStatus = "HELD_NO_DESTINATION";
-          return false;
-        }
-        const batch = await dispatchPayPalPayout({
-          recipientEmail,
-          amountUsd: agr.freelancerNetPayout,
-          currency: agr.currency,
-          note: `ZENTRIX Milestone Payout: ${agr.jobTitle}`,
-          referenceKey: payoutAttemptReference,
-          settingMode: state.platformSettings.paypalMode,
-        });
-        payoutRef = batch.batchId;
-      } else if (state.platformSettings.paypalMode === "LIVE") {
-        agr.payoutStatus = "FAILED";
-        agr.installments.forEach((i) => {
-          if (i.stage === "COMPLETION_60" && i.status === "PAID") i.status = "HELD";
-        });
-        addNotification(
-          state,
-          "Live PayPal payout held",
-          `Payout for ${agr.jobTitle} is held: configure PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Secrets to enable automatic payouts.`,
-          "PAYMENT",
-          [agr.freelancerId]
-        );
-        return false;
-      }
-    } else if (payoutDest.provider === "PAYONEER") {
+    if (payoutDest.provider === "PAYONEER") {
       if (isPayoneerConfigured() && payoutDest.payoneerPayeeId) {
         const po = await dispatchPayoneerPayout({
           payeeId: payoutDest.payoneerPayeeId,
@@ -2637,163 +2615,110 @@ async function executeHackathonWinnerPayouts(
 
   const autoEnabled = state.platformSettings.automaticPayoutsEnabled;
   if (!autoEnabled && !forceManualRetry) {
-    winners.forEach((w) => {
-      if (w.payoutStatus !== "DISPATCHED") {
-        w.payoutStatus = "HELD_NO_DESTINATION";
+    winners.forEach((winner) => {
+      if (winner.payoutStatus !== "DISPATCHED" && winner.payoutStatus !== "PENDING") {
+        winner.payoutStatus = "HELD_NO_DESTINATION";
       }
     });
     hack.sponsorEscrowStatus = "PAYOUT_HELD";
     return false;
   }
 
-  const now = new Date().toISOString();
-  let allDispatched = true;
-
   for (const winner of winners) {
-    if (winner.payoutStatus === "DISPATCHED") continue;
-
-    const participantRail = winner.participantUserId
-      ? state.payoutAccounts.find(
-          (p) => p.userId === winner.participantUserId && p.payoutsEnabled
-        )
-      : state.payoutAccounts.find((p) => p.payoutsEnabled);
-
-    const provider =
-      participantRail?.provider ?? hack.sponsorFundingProvider ?? "STRIPE";
-    const destinationLabel =
-      participantRail?.recipientLabel ??
-      (provider === "PAYPAL"
-        ? `PayPal (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
-        : provider === "PAYONEER"
-          ? `Payoneer (${winner.teamName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@zentrix.dev)`
-          : `Stripe Connect (${winner.teamName})`);
-
-    if (!participantRail && winner.participantUserId) {
-      winner.payoutStatus = "HELD_NO_DESTINATION";
-      allDispatched = false;
+    // A pending request may already have been accepted by Payoneer. Never
+    // submit it again until its stable reference is reconciled by webhook.
+    if (winner.payoutStatus === "DISPATCHED" || winner.payoutStatus === "PENDING") {
       continue;
     }
 
-    let payoutRef = `po_hack_${crypto.randomBytes(3).toString("hex")}`;
+    const participantRail = winner.participantUserId
+      ? state.payoutAccounts.find(
+          (p) => p.userId === winner.participantUserId && p.provider === "PAYONEER" && p.payoutsEnabled
+        )
+      : undefined;
+    if (
+      !participantRail?.payoneerPayeeId ||
+      !isPayoneerConfigured() ||
+      !isPayoneerWebhookConfigured()
+    ) {
+      winner.payoutStatus = "HELD_NO_DESTINATION";
+      continue;
+    }
+
+    const now = new Date().toISOString();
+    const attemptReference = `${hack.id}_${winner.id}`;
     const awardAmount = winner.netWinnerPayout ?? 0;
+    winner.payoutStatus = "PENDING";
+    winner.payoutAttemptReference = attemptReference;
+    delete winner.payoutReference;
+    winner.payoutDestinationLabel = participantRail.recipientLabel;
+    winner.paidAt = null;
+
+    // Persist the stable reference before the external request. This lets a
+    // fast webhook reconcile the payout even if it arrives before the API
+    // response is returned.
+    await saveStore(state);
 
     try {
-      if (provider === "STRIPE") {
-        if (isStripeConfigured() && participantRail?.stripeAccountId) {
-          const transfer = await dispatchStripeTransfer({
-            amountUsd: awardAmount,
-            currency: hack.currency,
-            destinationAccountId: participantRail.stripeAccountId,
-            transferGroup: hack.id,
-            metadata: {
-              hackathonId: hack.id,
-              entryId: winner.id,
-              placement: String(winner.placement ?? 1),
-            },
-            idempotencyKey: `zentrix-${hack.id}-${winner.id}`,
-          });
-          payoutRef = transfer.transferId;
-        } else if (state.platformSettings.stripeMode === "LIVE") {
-          winner.payoutStatus = "HELD_NO_DESTINATION";
-          allDispatched = false;
-          continue;
-        }
-      } else if (provider === "PAYPAL") {
-        if (isPayPalConfigured()) {
-          const winnerUser = winner.participantUserId
-            ? state.users.find((u) => u.id === winner.participantUserId)
-            : undefined;
-          const recipientEmail = participantRail?.paypalEmail || winnerUser?.email;
-          if (recipientEmail) {
-            const batch = await dispatchPayPalPayout({
-              recipientEmail,
-              amountUsd: awardAmount,
-              currency: hack.currency,
-              note: `ZENTRIX Hackathon Prize (${hack.title})`,
-              referenceKey: `${hack.id}_${winner.id}`,
-              settingMode: state.platformSettings.paypalMode,
-            });
-            payoutRef = batch.batchId;
-          } else {
-            winner.payoutStatus = "HELD_NO_DESTINATION";
-            allDispatched = false;
-            continue;
-          }
-        } else if (state.platformSettings.paypalMode === "LIVE") {
-          winner.payoutStatus = "HELD_NO_DESTINATION";
-          allDispatched = false;
-          continue;
-        }
-      } else if (provider === "PAYONEER") {
-        if (isPayoneerConfigured() && participantRail?.payoneerPayeeId) {
-          const po = await dispatchPayoneerPayout({
-            payeeId: participantRail.payoneerPayeeId,
-            amountUsd: awardAmount,
-            currency: hack.currency,
-            description: `ZENTRIX Hackathon Prize (${hack.title})`,
-            referenceId: `${hack.id}_${winner.id}`,
-            settingMode: state.platformSettings.payoneerMode,
-          });
-          payoutRef = po.payoutId;
-        } else if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
-          winner.payoutStatus = "HELD_NO_DESTINATION";
-          allDispatched = false;
-          continue;
-        }
+      const po = await dispatchPayoneerPayout({
+        payeeId: participantRail.payoneerPayeeId,
+        amountUsd: awardAmount,
+        currency: hack.currency,
+        description: `ZENTRIX Hackathon Prize (${hack.title})`,
+        referenceId: attemptReference,
+        settingMode: state.platformSettings.payoneerMode,
+      });
+
+      // A verified webhook may have arrived while the request was in flight.
+      if ((winner.payoutStatus as HackathonSubmissionEntry["payoutStatus"]) !== "DISPATCHED") {
+        winner.payoutReference = po.payoutId;
+        winner.payoutStatus = "PENDING";
       }
+      addNotification(
+        state,
+        "Hackathon winner payout submitted",
+        `The ${awardAmount.toLocaleString()} ${hack.currency} prize for ${winner.teamName} was submitted to Payoneer and is awaiting verified payment confirmation.`,
+        "PAYMENT",
+        [winner.participantUserId, ...getHackathonNotificationRecipients(state, hack)].filter(
+          (id): id is string => Boolean(id)
+        )
+      );
     } catch {
-      winner.payoutStatus = "HELD_NO_DESTINATION";
-      allDispatched = false;
+      // The provider may have accepted the request despite a timeout. Keep
+      // this attempt pending and do not risk a duplicate payout.
+      winner.payoutStatus = "PENDING";
       state.webhookEvents.unshift({
         id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-        provider,
-        eventType:
-          provider === "STRIPE"
-            ? "transfer.failed"
-            : provider === "PAYONEER"
-              ? "PAYONEER.PAYOUT.FAILED"
-              : "PAYMENT.PAYOUTS-ITEM.FAILED",
+        provider: "PAYONEER",
+        eventType: "PAYONEER.PAYOUT.AWAITING_RECONCILIATION",
         agreementId: hack.id,
-        referenceId: `err_${crypto.randomBytes(3).toString("hex")}`,
+        referenceId: attemptReference,
         amount: awardAmount,
         currency: hack.currency,
         status: "RETRY_QUEUED",
         receivedAt: now,
       });
-      continue;
+      addNotification(
+        state,
+        "Hackathon payout awaiting reconciliation",
+        `Payoneer's response for the ${winner.teamName} prize was inconclusive. The payout remains pending and will not be resubmitted until provider confirmation is reconciled.`,
+        "PAYMENT",
+        getHackathonNotificationRecipients(state, hack)
+      );
     }
-
-    winner.payoutStatus = "DISPATCHED";
-    winner.payoutReference = payoutRef;
-    winner.payoutDestinationLabel = destinationLabel;
-    winner.paidAt = now;
-
-    state.webhookEvents.unshift({
-      id: `wh_${crypto.randomBytes(3).toString("hex")}`,
-      provider,
-      eventType:
-        provider === "STRIPE"
-          ? "transfer.created"
-          : provider === "PAYONEER"
-            ? "PAYONEER.PAYOUT.COMPLETED"
-            : "PAYMENT.PAYOUTS-ITEM.SUCCEEDED",
-      agreementId: hack.id,
-      referenceId: payoutRef,
-      amount: awardAmount,
-      currency: hack.currency,
-      status: "PROCESSED",
-      receivedAt: now,
-    });
+    await saveStore(state);
   }
 
-  if (allDispatched) {
+  const allPaid = winners.every((winner) => winner.payoutStatus === "DISPATCHED");
+  if (allPaid) {
+    const now = new Date().toISOString();
     hack.sponsorEscrowStatus = "WINNERS_PAID";
     hack.status = "COMPLETED";
     hack.winnersPaidAt = now;
     addNotification(
       state,
-      "Hackathon winner payouts dispatched",
-      `Judging criteria verified and automated winner awards dispatched across ${winners.length} winning teams for ${hack.title}.`,
+      "Hackathon winner payouts confirmed",
+      `Payoneer confirmed all ${winners.length} winner awards for ${hack.title}.`,
       "PAYMENT",
       getHackathonNotificationRecipients(state, hack)
     );
@@ -2801,6 +2726,7 @@ async function executeHackathonWinnerPayouts(
   }
 
   hack.sponsorEscrowStatus = "PAYOUT_HELD";
+  hack.winnersPaidAt = null;
   return false;
 }
 
@@ -2991,8 +2917,7 @@ function sanitizeStateForViewer(
 
   const gatewayStatus = getPaymentGatewayStatus(
     state.platformSettings.paypalMode,
-    state.platformSettings.payoneerMode,
-    state.platformSettings.stripeMode
+    state.platformSettings.payoneerMode
   );
 
   if (!viewer) {
@@ -3159,125 +3084,6 @@ async function startServer() {
     }
     next();
   });
-
-  app.post(
-    "/api/webhooks/stripe",
-    express.raw({ type: "application/json", limit: "512kb" }),
-    async (req, res) => {
-      const signature = req.headers["stripe-signature"];
-      if (!signature || typeof signature !== "string" || !Buffer.isBuffer(req.body)) {
-        res.status(400).json({ message: "Missing Stripe signature header or raw payload." });
-        return;
-      }
-      let event;
-      try {
-        event = constructStripeWebhookEvent(req.body, signature);
-      } catch {
-        res.status(400).json({ message: "Invalid Stripe webhook signature." });
-        return;
-      }
-
-      const state = loadStore();
-      if (
-        event.type === "checkout.session.completed" ||
-        event.type === "checkout.session.async_payment_succeeded"
-      ) {
-        const session = event.data.object as {
-          id?: string;
-          metadata?: Record<string, string>;
-        };
-        const meta = session.metadata ?? {};
-        const txRef = session.id || event.id;
-        if (
-          meta.kind === "AGREEMENT" &&
-          meta.agreementId &&
-          (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
-        ) {
-          const agr = state.agreements.find((a) => a.id === meta.agreementId);
-          if (agr && applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", txRef)) {
-            await executeAgreementPayout(state, agr);
-            await saveStore(state);
-          }
-        } else if (meta.kind === "HACKATHON" && meta.hackathonId) {
-          const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
-          if (hack && applyHackathonFunding(state, hack, "STRIPE", txRef)) {
-            await saveStore(state);
-          }
-        }
-      } else if (event.type === "transfer.created" || event.type === "transfer.reversed") {
-        const transfer = event.data.object as {
-          id?: string;
-          amount?: number;
-          currency?: string;
-          metadata?: Record<string, string>;
-        };
-        const agreementId = transfer.metadata?.agreementId;
-        const agr = agreementId
-          ? state.agreements.find((item) => item.id === agreementId)
-          : undefined;
-        if (
-          agr &&
-          transfer.id &&
-          recordAgreementPayoutResult(
-            state,
-            agr,
-            "STRIPE",
-            transfer.id,
-            event.id,
-            event.type === "transfer.created" ? "SUCCEEDED" : "FAILED",
-            transfer.amount === undefined
-              ? undefined
-              : transfer.amount /
-                (["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"].includes((transfer.currency || "").toLowerCase())
-                  ? 1
-                  : ["bhd", "jod", "kwd", "omr", "tnd"].includes((transfer.currency || "").toLowerCase())
-                    ? 1000
-                    : 100),
-            transfer.currency,
-            transfer.metadata?.payoutAttemptReference
-          )
-        ) {
-          await saveStore(state);
-        }
-      } else if (event.type === "account.updated") {
-        const acct = event.data.object as { id?: string; payouts_enabled?: boolean };
-        if (acct.id) {
-          let changed = false;
-          const impactedUsers = new Set<string>();
-          state.payoutAccounts.forEach((p) => {
-            if (p.stripeAccountId === acct.id) {
-              const ready = Boolean(acct.payouts_enabled);
-              p.payoutsEnabled = ready;
-              p.status = ready ? "ENABLED" : "PENDING";
-              changed = true;
-              if (ready) impactedUsers.add(p.userId);
-            }
-          });
-          for (const uid of impactedUsers) {
-            for (const agr of state.agreements) {
-              if (
-                agr.freelancerId === uid &&
-                (agr.payoutStatus === "HELD_NO_DESTINATION" || agr.payoutStatus === "FAILED")
-              ) {
-                await executeAgreementPayout(state, agr);
-              }
-            }
-            for (const hack of state.hackathons) {
-              if (
-                hack.sponsorEscrowStatus === "PAYOUT_HELD" &&
-                hack.entries.some((e) => e.participantUserId === uid)
-              ) {
-                await executeHackathonWinnerPayouts(state, hack);
-              }
-            }
-          }
-          if (changed) await saveStore(state);
-        }
-      }
-
-      res.json({ received: true });
-    }
-  );
 
   app.post(
     "/api/webhooks/paypal",
@@ -3449,30 +3255,96 @@ async function startServer() {
           payoutStatus === "REJECTED" ||
           payoutStatus === "CANCELLED")
       ) {
-        const agr = state.agreements.find(
-          (item) =>
-            item.payoutStatus === "PENDING" &&
-            ((payoutReference && item.payoutReference === payoutReference) ||
-              (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
+        const succeeded = ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus);
+        const alreadyRecorded = state.webhookEvents.some(
+          (event) => event.providerEventId === providerEventId
         );
-        if (
-          agr &&
-          providerEventId &&
-          recordAgreementPayoutResult(
-            state,
-            agr,
-            "PAYONEER",
-            payoutReference || payoutAttemptReference,
-            providerEventId,
-            ["COMPLETED", "SUCCESS", "SUCCEEDED", "PAID"].includes(payoutStatus)
-              ? "SUCCEEDED"
-              : "FAILED",
-            undefined,
-            undefined,
-            payoutAttemptReference
-          )
-        ) {
-          await saveStore(state);
+        if (!alreadyRecorded && providerEventId) {
+          const hackathonWinner = state.hackathons
+            .map((hack) => ({
+              hack,
+              winner: hack.entries.find(
+                (entry) =>
+                  entry.payoutStatus === "PENDING" &&
+                  ((payoutReference && entry.payoutReference === payoutReference) ||
+                    (payoutAttemptReference && entry.payoutAttemptReference === payoutAttemptReference))
+              ),
+            }))
+            .find((match) => Boolean(match.winner));
+          if (hackathonWinner?.winner) {
+            const { hack, winner } = hackathonWinner;
+            const now = new Date().toISOString();
+            winner.payoutStatus = succeeded ? "DISPATCHED" : "FAILED";
+            if (payoutReference) winner.payoutReference = payoutReference;
+            winner.paidAt = succeeded ? now : null;
+            state.webhookEvents.unshift({
+              id: `wh_${crypto.randomBytes(3).toString("hex")}`,
+              provider: "PAYONEER",
+              eventType: succeeded ? "PAYONEER.PAYOUT.COMPLETED" : "PAYONEER.PAYOUT.FAILED",
+              agreementId: hack.id,
+              referenceId: payoutReference || payoutAttemptReference,
+              amount: winner.netWinnerPayout ?? 0,
+              currency: hack.currency,
+              status: "PROCESSED",
+              providerEventId,
+              receivedAt: now,
+            });
+            const winners = hack.entries.filter(
+              (entry) => entry.placement !== undefined && (entry.netWinnerPayout ?? 0) > 0
+            );
+            const allPaid = winners.length > 0 &&
+              winners.every((entry) => entry.payoutStatus === "DISPATCHED");
+            if (allPaid) {
+              hack.sponsorEscrowStatus = "WINNERS_PAID";
+              hack.status = "COMPLETED";
+              hack.winnersPaidAt = now;
+              addNotification(
+                state,
+                "Hackathon winner payouts confirmed",
+                `Payoneer confirmed all ${winners.length} winner awards for ${hack.title}.`,
+                "PAYMENT",
+                getHackathonNotificationRecipients(state, hack)
+              );
+            } else {
+              hack.sponsorEscrowStatus = "PAYOUT_HELD";
+              hack.winnersPaidAt = null;
+            }
+            addNotification(
+              state,
+              succeeded ? "Hackathon prize payout confirmed" : "Hackathon prize payout failed",
+              succeeded
+                ? `Payoneer confirmed the ${(winner.netWinnerPayout ?? 0).toLocaleString()} ${hack.currency} award for ${winner.teamName}.`
+                : `Payoneer reported that the ${winner.teamName} prize payout failed. The award remains unpaid and requires reconciliation before retry.`,
+              "PAYMENT",
+              [winner.participantUserId, ...getHackathonNotificationRecipients(state, hack)].filter(
+                (id): id is string => Boolean(id)
+              )
+            );
+            await saveStore(state);
+          } else {
+            const agr = state.agreements.find(
+              (item) =>
+                item.payoutStatus === "PENDING" &&
+                ((payoutReference && item.payoutReference === payoutReference) ||
+                  (payoutAttemptReference && item.payoutAttemptReference === payoutAttemptReference))
+            );
+            if (
+              agr &&
+              recordAgreementPayoutResult(
+                state,
+                agr,
+                "PAYONEER",
+                payoutReference || payoutAttemptReference,
+                providerEventId,
+                succeeded ? "SUCCEEDED" : "FAILED",
+                undefined,
+                undefined,
+                payoutAttemptReference
+              )
+            ) {
+              await saveStore(state);
+            }
+          }
         }
       } else if (
         eventType === "CHECKOUT.COMPLETED" ||
@@ -4584,19 +4456,14 @@ async function startServer() {
     }
     const { stage, provider, returnPath } = req.body as {
       stage: "UPFRONT_40" | "COMPLETION_60";
-      provider: PaymentProvider;
+      provider?: PaymentProvider;
       returnPath?: string;
     };
     if (stage !== "UPFRONT_40" && stage !== "COMPLETION_60") {
       res.status(400).json({ message: "Invalid payment stage." });
       return;
     }
-    if (
-      provider !== undefined &&
-      provider !== "STRIPE" &&
-      provider !== "PAYPAL" &&
-      provider !== "PAYONEER"
-    ) {
+    if (provider !== undefined && provider !== "PAYPAL") {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
@@ -4621,55 +4488,13 @@ async function startServer() {
       return;
     }
 
-    const chosenProvider = provider || "STRIPE";
+    const chosenProvider: PaymentProvider = "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "INDIVIDUAL_CLIENT" ? "/individual-client" : "/company"
     );
     const sep = safeReturn.includes("?") ? "&" : "?";
     const baseUrl = resolveAppBaseUrl(req);
-
-    if (chosenProvider === "STRIPE") {
-      if (isStripeConfigured()) {
-        try {
-          const session = await createStripeCheckoutSession({
-            amountUsd: installment.amount,
-            currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX platform commission" : "Freelancer completion payment"})`,
-            description: stage === "UPFRONT_40"
-              ? "ZENTRIX's 40% platform commission. This payment is retained by ZENTRIX and is not a freelancer advance."
-              : `Final 60% freelancer payment for ${agr.freelancerName}, due only after the client approves completed delivery.`,
-            successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
-            metadata: {
-              kind: "AGREEMENT",
-              agreementId: agr.id,
-              stage,
-              payerUserId: user.id,
-            },
-          });
-          res.json({
-            mode: "LIVE_CHECKOUT",
-            checkoutUrl: session.checkoutUrl,
-            referenceId: session.sessionId,
-            agreement: sanitizeAgreementForViewer(agr, user.role),
-          });
-          return;
-        } catch (err) {
-          res.status(502).json({
-            message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
-          });
-          return;
-        }
-      }
-      if (state.platformSettings.stripeMode === "LIVE") {
-        res.status(503).json({
-          message:
-            "Stripe live checkout is active, but STRIPE_SECRET_KEY is not configured in server Secrets. Add STRIPE_SECRET_KEY (and STRIPE_WEBHOOK_SECRET) in AI Studio Secrets or switch Stripe to Sandbox in /admin.",
-        });
-        return;
-      }
-    }
 
     if (chosenProvider === "PAYPAL") {
       if (isPayPalConfigured()) {
@@ -4708,58 +4533,7 @@ async function startServer() {
       }
     }
 
-    if (chosenProvider === "PAYONEER") {
-      if (isPayoneerConfigured()) {
-        try {
-          const checkout = await createPayoneerCheckoutSession({
-            amountUsd: installment.amount,
-            currency: agr.currency,
-            title: `${agr.jobTitle} (${stage === "UPFRONT_40" ? "ZENTRIX 40% commission" : "Freelancer 60% completion payment"})`,
-            description: stage === "UPFRONT_40"
-              ? "ZENTRIX's platform commission. This payment is not a freelancer advance."
-              : `Final 60% freelancer payment for ${agr.freelancerName}, due after client-approved delivery.`,
-            referenceId: `agr_${agr.id}_${stage}_${crypto.randomBytes(3).toString("hex")}`,
-            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
-            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
-            notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
-            metadata: {
-              kind: "AGREEMENT",
-              agreementId: agr.id,
-              stage,
-              payerUserId: user.id,
-            },
-            settingMode: state.platformSettings.payoneerMode,
-          });
-          res.json({
-            mode: "LIVE_CHECKOUT",
-            checkoutUrl: checkout.checkoutUrl,
-            referenceId: checkout.sessionId,
-            agreement: sanitizeAgreementForViewer(agr, user.role),
-          });
-          return;
-        } catch (err) {
-          res.status(502).json({
-            message:
-              err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
-          });
-          return;
-        }
-      }
-      if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
-        res.status(503).json({
-          message:
-            "Payoneer live checkout is active, but PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID are not configured in server Secrets. Add them in AI Studio Secrets or switch Payoneer to Sandbox in /admin.",
-        });
-        return;
-      }
-    }
-
-    const txRef =
-      chosenProvider === "STRIPE"
-        ? `cs_test_${crypto.randomBytes(4).toString("hex")}`
-        : chosenProvider === "PAYONEER"
-          ? `PAYO_${crypto.randomBytes(4).toString("hex").toUpperCase()}`
-          : `PAYPAL_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const txRef = `PAYPAL_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
     applyAgreementInstallmentPayment(state, agr, stage, chosenProvider, txRef);
     await executeAgreementPayout(state, agr);
@@ -4775,84 +4549,10 @@ async function startServer() {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
-    const { provider, sessionId, orderId } = req.body as {
+    const { provider, orderId } = req.body as {
       provider?: PaymentProvider;
-      sessionId?: string;
       orderId?: string;
     };
-
-    if (provider === "STRIPE") {
-      if (!isStripeConfigured()) {
-        res.status(400).json({ message: "Stripe live keys are not configured." });
-        return;
-      }
-      if (!sessionId || typeof sessionId !== "string" || !sessionId.startsWith("cs_")) {
-        res.status(400).json({ message: "Valid Stripe checkout session ID is required." });
-        return;
-      }
-      let session;
-      try {
-        session = await retrieveStripeCheckoutSession(sessionId);
-      } catch (err) {
-        res.status(502).json({
-          message: err instanceof Error ? err.message : "Could not verify Stripe session.",
-        });
-        return;
-      }
-      if (!session.paid) {
-        res.status(402).json({
-          message: "Stripe checkout has not completed payment yet. Complete checkout first.",
-        });
-        return;
-      }
-      const meta = session.metadata;
-      if (
-        meta.kind === "AGREEMENT" &&
-        meta.agreementId &&
-        (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
-      ) {
-        const agr = state.agreements.find((a) => a.id === meta.agreementId);
-        if (!agr) {
-          res.status(404).json({ message: "Agreement not found." });
-          return;
-        }
-        if (!isAgreementClientOwner(user, agr)) {
-          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
-          return;
-        }
-        applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", session.id);
-        await executeAgreementPayout(state, agr);
-        await saveStore(state);
-        res.json({
-          referenceId: session.id,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      }
-      if (meta.kind === "HACKATHON" && meta.hackathonId) {
-        const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
-        if (!hack) {
-          res.status(404).json({ message: "Hackathon not found." });
-          return;
-        }
-        if (
-          user.role === "COMPANY" &&
-          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-        ) {
-          res.status(403).json({ message: "Only the sponsoring organization can confirm this deposit." });
-          return;
-        }
-        applyHackathonFunding(state, hack, "STRIPE", session.id);
-        await saveStore(state);
-        res.json({
-          referenceId: session.id,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      }
-      res.status(400).json({ message: "Unrecognized Stripe session metadata." });
-      return;
-    }
 
     if (provider === "PAYPAL") {
       if (!isPayPalConfigured()) {
@@ -4925,92 +4625,6 @@ async function startServer() {
         return;
       }
       res.status(400).json({ message: "Unrecognized PayPal order reference." });
-      return;
-    }
-
-    if (provider === "PAYONEER") {
-      if (!isPayoneerConfigured()) {
-        res.status(400).json({ message: "Payoneer live credentials are not configured." });
-        return;
-      }
-      if (!sessionId || typeof sessionId !== "string" || sessionId.trim().length < 4) {
-        res.status(400).json({ message: "Valid Payoneer checkout session ID is required." });
-        return;
-      }
-      let checkout;
-      try {
-        checkout = await retrievePayoneerCheckoutSession({
-          sessionId: sessionId.trim(),
-          settingMode: state.platformSettings.payoneerMode,
-        });
-      } catch (err) {
-        res.status(502).json({
-          message:
-            err instanceof Error ? err.message : "Could not verify Payoneer session.",
-        });
-        return;
-      }
-      if (!checkout.paid) {
-        res.status(402).json({
-          message:
-            "Payoneer checkout has not completed payment yet. Complete checkout first.",
-        });
-        return;
-      }
-      const meta = checkout.metadata;
-      if (
-        meta.kind === "AGREEMENT" &&
-        meta.agreementId &&
-        (meta.stage === "UPFRONT_40" || meta.stage === "COMPLETION_60")
-      ) {
-        const agr = state.agreements.find((a) => a.id === meta.agreementId);
-        if (!agr) {
-          res.status(404).json({ message: "Agreement not found." });
-          return;
-        }
-        if (!isAgreementClientOwner(user, agr)) {
-          res.status(403).json({ message: "Only the hiring party can confirm this payment." });
-          return;
-        }
-        applyAgreementInstallmentPayment(
-          state,
-          agr,
-          meta.stage,
-          "PAYONEER",
-          checkout.transactionRef
-        );
-        await executeAgreementPayout(state, agr);
-        await saveStore(state);
-        res.json({
-          referenceId: checkout.transactionRef,
-          agreement: sanitizeAgreementForViewer(agr, user.role),
-        });
-        return;
-      }
-      if (meta.kind === "HACKATHON" && meta.hackathonId) {
-        const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
-        if (!hack) {
-          res.status(404).json({ message: "Hackathon not found." });
-          return;
-        }
-        if (
-          user.role === "COMPANY" &&
-          (!hack.sponsorOrganizationId || !isOrgOwner(user, hack.sponsorOrganizationId))
-        ) {
-          res.status(403).json({
-            message: "Only the sponsoring organization can confirm this deposit.",
-          });
-          return;
-        }
-        applyHackathonFunding(state, hack, "PAYONEER", checkout.transactionRef);
-        await saveStore(state);
-        res.json({
-          referenceId: checkout.transactionRef,
-          hackathon: sanitizeHackathonForViewer(hack, user),
-        });
-        return;
-      }
-      res.status(400).json({ message: "Unrecognized Payoneer session metadata." });
       return;
     }
 
@@ -5283,7 +4897,7 @@ async function startServer() {
         state.webhookEvents.unshift({
           id: `wh_${crypto.randomBytes(3).toString("hex")}`,
           provider:
-            agr.installments.find((i) => i.provider)?.provider ?? "STRIPE",
+            agr.installments.find((i) => i.provider)?.provider ?? "PAYPAL",
           eventType: "charge.refunded",
           agreementId: agr.id,
           referenceId: `re_${crypto.randomBytes(4).toString("hex")}`,
@@ -5389,7 +5003,7 @@ async function startServer() {
       await saveStore(state);
       res.status(400).json({
         message:
-          "One or more winners still need an enabled Stripe, PayPal, or Payoneer payout destination.",
+          "One or more winners still need an enabled , PayPal, or Payoneer payout destination.",
       });
       return;
     }
@@ -5402,20 +5016,11 @@ async function startServer() {
     if (!requireRole(req, res, state, ["ADMIN"])) return;
     const body = req.body as {
       automaticPayoutsEnabled?: unknown;
-      stripeMode?: unknown;
       paypalMode?: unknown;
       payoneerMode?: unknown;
       platformCommissionRate?: unknown;
     };
 
-    if (
-      body.stripeMode !== undefined &&
-      body.stripeMode !== "SANDBOX" &&
-      body.stripeMode !== "LIVE"
-    ) {
-      res.status(400).json({ message: "Invalid Stripe gateway mode." });
-      return;
-    }
     if (
       body.paypalMode !== undefined &&
       body.paypalMode !== "SANDBOX" &&
@@ -5446,9 +5051,6 @@ async function startServer() {
       state.platformSettings.automaticPayoutsEnabled = Boolean(
         body.automaticPayoutsEnabled
       );
-    }
-    if (body.stripeMode !== undefined) {
-      state.platformSettings.stripeMode = body.stripeMode;
     }
     if (body.paypalMode !== undefined) {
       state.platformSettings.paypalMode = body.paypalMode;
@@ -5741,7 +5343,7 @@ async function startServer() {
       currency?: string;
       recipientEmail?: string;
     };
-    if (provider !== "STRIPE" && provider !== "PAYPAL" && provider !== "PAYONEER") {
+    if (provider !== "PAYONEER") {
       res.status(400).json({ message: "Unsupported payout provider." });
       return;
     }
@@ -5759,61 +5361,21 @@ async function startServer() {
       typeof recipientEmail === "string" && recipientEmail.trim()
         ? recipientEmail.trim().toLowerCase()
         : freelancer.email;
-    if ((provider === "PAYPAL" || provider === "PAYONEER") && !isValidEmail(cleanRecipientEmail)) {
+    if (!isValidEmail(cleanRecipientEmail)) {
       res.status(400).json({
-        message: `A valid ${provider === "PAYONEER" ? "Payoneer" : "PayPal"} recipient email is required.`,
+        message: "A valid Payoneer recipient email is required.",
       });
       return;
     }
-    const label =
-      provider === "STRIPE"
-        ? `Stripe Connect (${cleanCountry} · ${cleanCurrency})`
-        : provider === "PAYONEER"
-          ? `Payoneer (${cleanRecipientEmail} · ${cleanCurrency})`
-          : `PayPal (${cleanRecipientEmail})`;
+    const label = `Payoneer (${cleanRecipientEmail} · ${cleanCurrency})`;
 
     const existing = state.payoutAccounts.find(
       (p) => p.provider === provider && p.userId === freelancer.id
     );
 
     let onboardingUrl: string | undefined;
-    let stripeAccountId = existing?.stripeAccountId;
-    let payoneerPayeeId =
-      existing?.payoneerPayeeId ||
-      (provider === "PAYONEER" ? `zen_payo_${freelancer.id}` : undefined);
+    let payoneerPayeeId = existing?.payoneerPayeeId || `zen_payo_${freelancer.id}`;
     let payoutsEnabled = true;
-
-    if (provider === "STRIPE") {
-      if (isStripeConfigured()) {
-        try {
-          const baseUrl = resolveAppBaseUrl(req);
-          const onboarding = await createOrResumeStripeExpressOnboarding({
-            existingAccountId: existing?.stripeAccountId,
-            email: freelancer.email,
-            country: cleanCountry,
-            returnUrl: `${baseUrl}/settings/payouts?connect=success`,
-            refreshUrl: `${baseUrl}/settings/payouts?connect=refresh`,
-          });
-          stripeAccountId = onboarding.accountId;
-          payoutsEnabled = onboarding.payoutsEnabled;
-          onboardingUrl = onboarding.onboardingUrl;
-        } catch (err) {
-          res.status(400).json({
-            message:
-              err instanceof Error
-                ? err.message
-                : "Could not initialize Stripe Connect onboarding.",
-          });
-          return;
-        }
-      } else if (state.platformSettings.stripeMode === "LIVE") {
-        res.status(503).json({
-          message:
-            "Stripe Connect onboarding in live mode requires STRIPE_SECRET_KEY in AI Studio Secrets.",
-        });
-        return;
-      }
-    }
 
     if (provider === "PAYONEER" && payoneerPayeeId) {
       if (isPayoneerConfigured()) {
@@ -5853,12 +5415,6 @@ async function startServer() {
       existing.currency = cleanCurrency;
       existing.payoutsEnabled = payoutsEnabled;
       existing.status = payoutsEnabled ? "ENABLED" : "PENDING";
-      if (provider === "STRIPE" && stripeAccountId) {
-        existing.stripeAccountId = stripeAccountId;
-      }
-      if (provider === "PAYPAL") {
-        existing.paypalEmail = cleanRecipientEmail;
-      }
       if (provider === "PAYONEER") {
         existing.payoneerPayeeId = payoneerPayeeId;
         existing.payoneerEmail = cleanRecipientEmail;
@@ -5867,15 +5423,13 @@ async function startServer() {
       state.payoutAccounts.push({
         id: `pay_${crypto.randomBytes(3).toString("hex")}`,
         userId: freelancer.id,
-        provider,
+        provider: "PAYONEER",
         status: payoutsEnabled ? "ENABLED" : "PENDING",
         recipientLabel: label,
         country: cleanCountry,
         currency: cleanCurrency,
         payoutsEnabled,
         connectedAt: new Date().toISOString(),
-        stripeAccountId: provider === "STRIPE" ? stripeAccountId : undefined,
-        paypalEmail: provider === "PAYPAL" ? cleanRecipientEmail : undefined,
         payoneerPayeeId: provider === "PAYONEER" ? payoneerPayeeId : undefined,
         payoneerEmail: provider === "PAYONEER" ? cleanRecipientEmail : undefined,
       });
@@ -5914,24 +5468,9 @@ async function startServer() {
 
     const myAccounts = state.payoutAccounts.filter((p) => p.userId === freelancer.id);
     for (const acc of myAccounts) {
-      if (acc.provider === "STRIPE" && acc.stripeAccountId && isStripeConfigured()) {
+      if (acc.provider === "PAYONEER" && acc.payoneerPayeeId && isPayoneerConfigured()) {
         try {
-          const ready = await checkStripeConnectAccountReady(acc.stripeAccountId);
-          acc.payoutsEnabled = ready;
-          acc.status = ready ? "ENABLED" : "PENDING";
-        } catch {
-          // Preserve current status if Stripe retrieval is temporarily unavailable
-        }
-      } else if (
-        acc.provider === "PAYONEER" &&
-        acc.payoneerPayeeId &&
-        isPayoneerConfigured()
-      ) {
-        try {
-          const ready = await checkPayoneerPayeeReady({
-            payeeId: acc.payoneerPayeeId,
-            settingMode: state.platformSettings.payoneerMode,
-          });
+          const ready = await checkPayoneerPayeeReady({ payeeId: acc.payoneerPayeeId, settingMode: state.platformSettings.payoneerMode });
           acc.payoutsEnabled = ready;
           acc.status = ready ? "ENABLED" : "PENDING";
         } catch {
@@ -6248,61 +5787,17 @@ async function startServer() {
       provider?: PaymentProvider;
       returnPath?: string;
     };
-    if (
-      provider !== undefined &&
-      provider !== "STRIPE" &&
-      provider !== "PAYPAL" &&
-      provider !== "PAYONEER"
-    ) {
+    if (provider !== undefined && provider !== "PAYPAL") {
       res.status(400).json({ message: "Unsupported payment provider." });
       return;
     }
-    const chosenProvider: PaymentProvider = provider || "STRIPE";
+    const chosenProvider: PaymentProvider = "PAYPAL";
     const safeReturn = sanitizeReturnPath(
       returnPath,
       user.role === "ADMIN" ? "/admin" : "/company"
     );
     const sep = safeReturn.includes("?") ? "&" : "?";
     const baseUrl = resolveAppBaseUrl(req);
-
-    if (chosenProvider === "STRIPE") {
-      if (isStripeConfigured()) {
-        try {
-          const session = await createStripeCheckoutSession({
-            amountUsd: hack.prizePool,
-            currency: hack.currency,
-            title: `Hackathon Escrow: ${hack.title}`,
-            description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
-            successUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=STRIPE`,
-            metadata: {
-              kind: "HACKATHON",
-              hackathonId: hack.id,
-              payerUserId: user.id,
-            },
-          });
-          res.json({
-            mode: "LIVE_CHECKOUT",
-            checkoutUrl: session.checkoutUrl,
-            referenceId: session.sessionId,
-            hackathon: sanitizeHackathonForViewer(hack, user),
-          });
-          return;
-        } catch (err) {
-          res.status(502).json({
-            message: err instanceof Error ? err.message : "Could not initialize Stripe checkout.",
-          });
-          return;
-        }
-      }
-      if (state.platformSettings.stripeMode === "LIVE") {
-        res.status(503).json({
-          message:
-            "Stripe live checkout is active, but STRIPE_SECRET_KEY is not configured in server Secrets. Add STRIPE_SECRET_KEY in AI Studio Secrets or switch Stripe to Sandbox in /admin.",
-        });
-        return;
-      }
-    }
 
     if (chosenProvider === "PAYPAL") {
       if (isPayPalConfigured()) {
@@ -6339,55 +5834,7 @@ async function startServer() {
       }
     }
 
-    if (chosenProvider === "PAYONEER") {
-      if (isPayoneerConfigured()) {
-        try {
-          const checkout = await createPayoneerCheckoutSession({
-            amountUsd: hack.prizePool,
-            currency: hack.currency,
-            title: `Hackathon Escrow: ${hack.title}`,
-            description: `Sponsor prize pool deposit to ZENTRIX (${hack.organizer})`,
-            referenceId: `hack_${hack.id}_${crypto.randomBytes(3).toString("hex")}`,
-            returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYONEER`,
-            cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYONEER`,
-            notificationUrl: `${baseUrl}/api/webhooks/payoneer`,
-            metadata: {
-              kind: "HACKATHON",
-              hackathonId: hack.id,
-              payerUserId: user.id,
-            },
-            settingMode: state.platformSettings.payoneerMode,
-          });
-          res.json({
-            mode: "LIVE_CHECKOUT",
-            checkoutUrl: checkout.checkoutUrl,
-            referenceId: checkout.sessionId,
-            hackathon: sanitizeHackathonForViewer(hack, user),
-          });
-          return;
-        } catch (err) {
-          res.status(502).json({
-            message:
-              err instanceof Error ? err.message : "Could not initialize Payoneer checkout.",
-          });
-          return;
-        }
-      }
-      if ((state.platformSettings.payoneerMode ?? "LIVE") === "LIVE") {
-        res.status(503).json({
-          message:
-            "Payoneer live checkout is active, but PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID are not configured in server Secrets. Add them in AI Studio Secrets or switch Payoneer to Sandbox in /admin.",
-        });
-        return;
-      }
-    }
-
-    const txRef =
-      chosenProvider === "STRIPE"
-        ? `cs_hack_${crypto.randomBytes(4).toString("hex")}`
-        : chosenProvider === "PAYONEER"
-          ? `PAYO_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`
-          : `PP_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const txRef = `PP_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
     applyHackathonFunding(state, hack, chosenProvider, txRef);
     await saveStore(state);

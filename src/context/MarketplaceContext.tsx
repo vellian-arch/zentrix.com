@@ -272,13 +272,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get("payment");
     const provider = params.get("provider");
-    const sessionId = params.get("session_id");
     const paypalToken = params.get("token");
     const connectState = params.get("connect");
 
     if (
       paymentState === "success" &&
-      (provider === "STRIPE" || provider === "PAYPAL" || provider === "PAYONEER")
+      provider === "PAYPAL"
     ) {
       const clearUrl = () => {
         window.history.replaceState(
@@ -287,15 +286,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           `${window.location.pathname}${window.location.hash}`
         );
       };
-      if (provider === "STRIPE" && sessionId) {
-        clearUrl();
-        void authedJson("/api/payments/confirm", {
-          method: "POST",
-          body: JSON.stringify({ provider: "STRIPE", sessionId }),
-        })
-          .then(() => refresh())
-          .catch(() => {});
-      } else if (provider === "PAYPAL" && paypalToken) {
+      if (provider === "PAYPAL" && paypalToken) {
         clearUrl();
         void authedJson("/api/payments/confirm", {
           method: "POST",
@@ -303,18 +294,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         })
           .then(() => refresh())
           .catch(() => {});
-      } else if (provider === "PAYONEER") {
-        const payoneerSessionId =
-          sessionId || params.get("checkout_id") || params.get("longId");
-        if (payoneerSessionId) {
-          clearUrl();
-          void authedJson("/api/payments/confirm", {
-            method: "POST",
-            body: JSON.stringify({ provider: "PAYONEER", sessionId: payoneerSessionId }),
-          })
-            .then(() => refresh())
-            .catch(() => {});
-        }
       }
     } else if (connectState === "success") {
       window.history.replaceState(

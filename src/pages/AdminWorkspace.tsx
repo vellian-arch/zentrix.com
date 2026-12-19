@@ -41,7 +41,7 @@ export default function AdminWorkspace() {
     "ALL" | "ACTIVE" | "COMPLETED" | "HELD" | "DISPUTED" | "REFUNDED"
   >("ALL");
   const [webhookProviderFilter, setWebhookProviderFilter] = useState<
-    "ALL" | "STRIPE" | "PAYPAL" | "PAYONEER"
+    "ALL" | "PAYPAL" | "PAYONEER"
   >("ALL");
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const [caseMessages, setCaseMessages] = useState<Record<string, string>>({});
@@ -636,7 +636,7 @@ export default function AdminWorkspace() {
                 Provider Webhook & Settlement Events
               </h2>
               <div className="flex gap-1 rounded-lg border border-[#DCE5F5] bg-[#F4F7FF] p-1">
-                {(["ALL", "STRIPE", "PAYPAL", "PAYONEER"] as const).map((prov) => (
+                {(["ALL", "PAYPAL", "PAYONEER"] as const).map((prov) => (
                   <button
                     key={prov}
                     type="button"
@@ -1058,7 +1058,7 @@ export default function AdminWorkspace() {
             Payment Gateway & Payout Automation Controls
           </h2>
           <p className="text-sm text-[#59617F]">
-            Configure automatic payout dispatch after 60% completion approval, switch Stripe, PayPal, or Payoneer gateway modes, and govern platform commission rates.
+            Configure automatic payout dispatch after 60% completion approval, manage PayPal collections and Payoneer payouts, and govern platform commission rates.
           </p>
 
           <div className="flex items-center justify-between rounded-xl border border-[#DCE5F5] bg-[#F4F7FF]/60 p-4">
@@ -1095,28 +1095,7 @@ export default function AdminWorkspace() {
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-[#DCE5F5] p-4">
-              <p className="text-xs font-semibold text-[#59617F]">Stripe Gateway Mode</p>
-              <select
-                aria-label="Stripe Gateway Mode"
-                disabled={busy}
-                value={settings.stripeMode}
-                onChange={(e) => {
-                  const mode = e.target.value as "SANDBOX" | "LIVE";
-                  void runAdminAction(
-                    () => updatePlatformSettings({ stripeMode: mode }),
-                    `Stripe gateway switched to ${mode}.`,
-                    "Could not update Stripe mode"
-                  );
-                }}
-                className="mt-2 h-10 w-full rounded-lg border border-[#DCE5F5] bg-white px-3 text-sm font-semibold disabled:opacity-50"
-              >
-                <option value="SANDBOX">Test / Sandbox</option>
-                <option value="LIVE">Live Production</option>
-              </select>
-            </div>
-
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="rounded-xl border border-[#DCE5F5] p-4">
               <p className="text-xs font-semibold text-[#59617F]">PayPal Gateway Mode</p>
               <select
@@ -1197,35 +1176,9 @@ export default function AdminWorkspace() {
               </span>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-3 text-xs">
+            <div className="grid gap-3 md:grid-cols-2 text-xs">
               <div className="rounded-lg border border-[#DCE5F5] bg-white p-3.5">
-                <p className="font-semibold text-[#1C2459]">Stripe Live API &amp; Connect</p>
-                <p
-                  className={`mt-1 font-mono font-semibold ${
-                    data?.gatewayStatus?.stripeConfigured
-                      ? "text-[#16A34A]"
-                      : "text-[#B83D0D]"
-                  }`}
-                >
-                  {data?.gatewayStatus?.stripeConfigured
-                    ? data.gatewayStatus.stripeEnvironment === "test" &&
-                      settings.stripeMode === "LIVE"
-                      ? "CONFIGURED (TEST KEY · SWAP TO sk_live_)"
-                      : `CONFIGURED (${(data.gatewayStatus.stripeEnvironment ?? "live").toUpperCase()})`
-                    : settings.stripeMode === "LIVE"
-                      ? "AWAITING STRIPE_SECRET_KEY (LIVE)"
-                      : "SANDBOX MODE"}
-                </p>
-                <p className="mt-1 font-mono text-[11px] text-[#59617F]">
-                  Webhook:{" "}
-                  {data?.gatewayStatus?.stripeWebhookConfigured
-                    ? "Verified (STRIPE_WEBHOOK_SECRET)"
-                    : "Awaiting STRIPE_WEBHOOK_SECRET"}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-[#DCE5F5] bg-white p-3.5">
-                <p className="font-semibold text-[#1C2459]">PayPal Orders &amp; Payouts API</p>
+                <p className="font-semibold text-[#1C2459]">PayPal Customer Checkout API</p>
                 <p
                   className={`mt-1 font-mono font-semibold ${
                     data?.gatewayStatus?.paypalConfigured
@@ -1274,12 +1227,6 @@ export default function AdminWorkspace() {
             <div className="space-y-2 rounded-lg border border-[#DCE5F5] bg-white p-3.5 text-xs">
               <p className="font-semibold text-[#1C2459]">Webhook Endpoint URLs</p>
               <p className="break-all font-mono text-[11px] text-[#59617F]">
-                Stripe:{" "}
-                <span className="text-[#1C2459]">
-                  {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/stripe
-                </span>
-              </p>
-              <p className="break-all font-mono text-[11px] text-[#59617F]">
                 PayPal:{" "}
                 <span className="text-[#1C2459]">
                   {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/paypal
@@ -1292,9 +1239,7 @@ export default function AdminWorkspace() {
                 </span>
               </p>
               <p className="pt-1 text-[11px] text-[#59617F]">
-                Required Secrets: <span className="font-mono">STRIPE_SECRET_KEY</span>,{" "}
-                <span className="font-mono">STRIPE_WEBHOOK_SECRET</span>,{" "}
-                <span className="font-mono">PAYPAL_CLIENT_ID</span>,{" "}
+                Required Secrets: <span className="font-mono">PAYPAL_CLIENT_ID</span>,{" "}
                 <span className="font-mono">PAYPAL_CLIENT_SECRET</span>,{" "}
                 <span className="font-mono">PAYPAL_WEBHOOK_ID</span>,{" "}
                 <span className="font-mono">PAYONEER_CLIENT_ID</span>,{" "}

@@ -31,7 +31,7 @@ const COMMUNITY_VOICES = [
     role: "Principal Systems Engineer · Freelancer",
     avatar: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
     quote:
-      "Every delivery version is logged against the scope before final approval, and payouts settle directly to Stripe Connect with clear fee reconciliation.",
+      "Every delivery version is logged against the scope before final approval, and approved freelancer payouts are sent through Payoneer with clear fee reconciliation.",
     metric: "100% milestone clarity",
   },
   {
@@ -92,7 +92,7 @@ export default function HomePage() {
               <span className="text-[#D9480F]">good work happen.</span>
             </h1>
             <p className="mt-6 max-w-xl text-base leading-7 text-[#475073]">
-              ZENTRIX unites independent engineers, verified technology companies, and individual founders through production portfolios, two-party contracts, and automated Stripe, PayPal, or Payoneer settlement.
+              ZENTRIX unites independent engineers, verified technology companies, and individual founders through production portfolios, two-party contracts, and PayPal customer collections and Payoneer freelancer payouts.
             </p>
 
             <form
@@ -310,7 +310,7 @@ export default function HomePage() {
                   Company Hiring & Checkout Console
                 </h3>
                 <p className="mt-2.5 text-sm leading-6 text-[#59617F]">
-                  Publish engineering roles, move candidates across hiring stages, confirm two-party scopes, and execute 40% kickoff and 60% completion checkouts via Stripe, PayPal, or Payoneer.
+                  Publish engineering roles, move candidates across hiring stages, confirm two-party scopes, and collect the 40% platform commission at kickoff and the remaining 60% after client approval through PayPal.
                 </p>
               </div>
               <Link
@@ -343,7 +343,7 @@ export default function HomePage() {
                   Freelancer Delivery & Payouts
                 </h3>
                 <p className="mt-2.5 text-sm leading-6 text-[#59617F]">
-                  Curate verified skills, publish production case studies, submit milestone deliverables, and connect Stripe Connect, PayPal, or Payoneer payout rails.
+                  Curate verified skills, publish production case studies, submit milestone deliverables, and connect a Payoneer payout account.
                 </p>
               </div>
               <Link
@@ -583,7 +583,7 @@ export default function HomePage() {
                 03. Deliver
               </h3>
               <p className="mt-2.5 text-sm leading-6 text-white/80">
-                Submit versioned deliverables for client inspection before releasing completion funds to Stripe, PayPal, or Payoneer.
+                Submit versioned deliverables for client inspection before releasing approved completion funds to freelancers through Payoneer.
               </p>
             </div>
           </div>

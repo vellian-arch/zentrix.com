@@ -18,8 +18,7 @@ export default function CheckoutModal({
   onConfirmPay,
 }: CheckoutModalProps) {
   const { data, confirmGatewayPayment } = useMarketplace();
-  const [provider, setProvider] = useState<PaymentProvider>("STRIPE");
-  const [cardLast4, setCardLast4] = useState("4242");
+  const [provider, setProvider] = useState<PaymentProvider>("PAYPAL");
   const [busy, setBusy] = useState(false);
   const [settledRef, setSettledRef] = useState("");
   const [pendingCheckout, setPendingCheckout] = useState<{
@@ -32,52 +31,20 @@ export default function CheckoutModal({
   const settings = data?.platformSettings;
   const gatewayStatus = data?.gatewayStatus;
 
-  const isProviderConfigured = (p: PaymentProvider) =>
-    p === "STRIPE"
-      ? Boolean(gatewayStatus?.stripeConfigured)
-      : p === "PAYONEER"
-        ? Boolean(gatewayStatus?.payoneerConfigured)
-        : Boolean(gatewayStatus?.paypalConfigured);
-
-  const isProviderSettingLive = (p: PaymentProvider) =>
-    p === "STRIPE"
-      ? (settings?.stripeMode ?? "LIVE") === "LIVE"
-      : p === "PAYONEER"
-        ? (settings?.payoneerMode ?? "LIVE") === "LIVE"
-        : (settings?.paypalMode ?? "LIVE") === "LIVE";
-
-  const isLiveProvider = isProviderConfigured(provider);
-  const settingLive = isProviderSettingLive(provider);
+  const isLiveProvider = Boolean(gatewayStatus?.paypalConfigured);
+  const settingLive = (settings?.paypalMode ?? "LIVE") === "LIVE";
   const missingLiveSecrets = settingLive && !isLiveProvider;
-  const showSandboxCardInput =
-    provider === "STRIPE" && !isLiveProvider && !settingLive;
-
   const gatewayMode = isLiveProvider
-    ? `LIVE GATEWAY (${
-        provider === "STRIPE"
-          ? (gatewayStatus?.stripeEnvironment ?? "live").toUpperCase()
-          : provider === "PAYONEER"
-            ? gatewayStatus?.payoneerEnvironment?.toUpperCase() ?? "LIVE"
-            : gatewayStatus?.paypalEnvironment?.toUpperCase() ?? "LIVE"
-      })`
+    ? `LIVE GATEWAY (${gatewayStatus?.paypalEnvironment?.toUpperCase() ?? "LIVE"})`
     : settingLive
       ? "LIVE · AWAITING SECRETS"
       : "SANDBOX";
 
   const amount =
     stage === "UPFRONT_40" ? agreement.upfrontAmount : agreement.completionAmount;
-  const estFee =
-    provider === "STRIPE"
-      ? Math.round(amount * 0.029 + 0.3)
-      : provider === "PAYONEER"
-        ? Math.round(amount * 0.03 + 0.35)
-        : Math.round(amount * 0.034 + 0.49);
+  const estFee = Math.round(amount * 0.034 + 0.49);
 
   async function handleSubmit() {
-    if (showSandboxCardInput && !/^\d{4}$/.test(cardLast4)) {
-      setError("Enter the last four digits for the Stripe test card.");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -91,7 +58,7 @@ export default function CheckoutModal({
       } else {
         setSettledRef(
           res?.referenceId ||
-            `${provider === "STRIPE" ? "cs_test" : provider === "PAYONEER" ? "PAYO" : "PAYPAL"}_${agreement.id.slice(-6).toUpperCase()}`
+            `PAYPAL_${agreement.id.slice(-6).toUpperCase()}`
         );
       }
     } catch (err) {
@@ -108,10 +75,6 @@ export default function CheckoutModal({
     try {
       const result = await confirmGatewayPayment({
         provider: pendingCheckout.provider,
-        sessionId:
-          pendingCheckout.provider === "STRIPE" || pendingCheckout.provider === "PAYONEER"
-            ? pendingCheckout.referenceId
-            : undefined,
         orderId:
           pendingCheckout.provider === "PAYPAL"
             ? pendingCheckout.referenceId
@@ -133,11 +96,6 @@ export default function CheckoutModal({
       try {
         const result = await confirmGatewayPayment({
           provider: pendingCheckout.provider,
-          sessionId:
-            pendingCheckout.provider === "STRIPE" ||
-            pendingCheckout.provider === "PAYONEER"
-              ? pendingCheckout.referenceId
-              : undefined,
           orderId:
             pendingCheckout.provider === "PAYPAL"
               ? pendingCheckout.referenceId
@@ -332,102 +290,23 @@ export default function CheckoutModal({
 
             <div className="mt-5">
               <p className="text-xs font-semibold text-[#1C2459]">Payment Rail</p>
-              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("STRIPE");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "STRIPE"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">Stripe</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.stripeConfigured
-                      ? "Live Checkout Ready"
-                      : isProviderSettingLive("STRIPE")
-                        ? "Needs Stripe Secret"
-                        : "Sandbox Card / ACH"}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("PAYPAL");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "PAYPAL"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">PayPal</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.paypalConfigured
-                      ? "Live Orders Ready"
-                      : isProviderSettingLive("PAYPAL")
-                        ? "Needs PayPal Secrets"
-                        : "Sandbox Capture"}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("PAYONEER");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "PAYONEER"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">Payoneer</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.payoneerConfigured
-                      ? "Live API Ready"
-                      : isProviderSettingLive("PAYONEER")
-                        ? "Needs Payoneer Secrets"
-                        : "Sandbox Global"}
-                  </p>
-                </button>
+              <div className="mt-2 rounded-xl border border-[#6757C8] bg-[#EAF6FF]/70 p-3.5">
+                <p className="text-sm font-bold text-[#1C2459]">PayPal</p>
+                <p className="mt-0.5 text-xs text-[#59617F]">
+                  {gatewayStatus?.paypalConfigured
+                    ? "Customer checkout ready"
+                    : settingLive
+                      ? "Awaiting PayPal credentials"
+                      : "PayPal sandbox"}
+                </p>
               </div>
             </div>
-
-            {showSandboxCardInput && (
-              <div className="mt-4">
-                <label
-                  htmlFor="stripe-card-last4"
-                  className="block text-xs font-semibold text-[#1C2459]"
-                >
-                  Stripe test card (last four digits)
-                </label>
-                <input
-                  id="stripe-card-last4"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm tabular-nums text-[#1C2459]"
-                />
-              </div>
-            )}
 
             {missingLiveSecrets && (
               <div className="mt-4 rounded-xl border border-[#FF7138]/40 bg-[#FF7138]/10 p-3.5 text-xs text-[#1C2459]">
                 <p className="font-bold">Live server credentials required for {provider}</p>
                 <p className="mt-1 text-[#59617F]">
-                  {provider === "STRIPE"
-                    ? "Add STRIPE_SECRET_KEY (and STRIPE_WEBHOOK_SECRET) in AI Studio Secrets to launch live Stripe Checkout."
-                    : provider === "PAYPAL"
-                      ? "Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET (plus PAYPAL_WEBHOOK_ID) in AI Studio Secrets to launch live PayPal Checkout."
-                      : "Add PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID in AI Studio Secrets to launch live Payoneer Checkout."}
+                  Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET (plus PAYPAL_WEBHOOK_ID) in server environment variables to enable live PayPal Checkout.
                 </p>
               </div>
             )}
