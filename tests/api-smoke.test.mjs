@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { SMTPServer } from "smtp-server";
-import { simpleParser } from "mailparser";
+import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,31 +10,21 @@ import test from "node:test";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tempRoot = await mkdtemp(path.join(tmpdir(), "zentrix-api-smoke-"));
 const sentEmails = [];
-const emailServer = new SMTPServer({
-  authOptional: false,
-  allowInsecureAuth: true,
-  disabledCommands: ["STARTTLS"],
-  onAuth(auth, _session, callback) {
-    if (auth.username === "smoke-user" && auth.password === "smoke-password") {
-      callback(null, { user: auth.username });
-      return;
-    }
-    callback(new Error("Invalid smoke-test SMTP credentials"));
-  },
-  onData(stream, _session, callback) {
-    let rawMessage = "";
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk) => (rawMessage += chunk));
-    stream.on("end", () => {
-      sentEmails.push(rawMessage);
-      callback(null, "Smoke-test message accepted");
-    });
-  },
+const emailServer = createServer(async (request, response) => {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  sentEmails.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+  response.writeHead(200, {
+    "content-type": "application/x-amz-json-1.1",
+    "x-amzn-requestid": "zentrix-smoke-test",
+  });
+  response.end(JSON.stringify({ MessageId: "zentrix-smoke-message" }));
 });
 await new Promise((resolve, reject) => {
-  emailServer.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve());
+  emailServer.once("error", reject);
+  emailServer.listen(0, "127.0.0.1", resolve);
 });
-const emailPort = emailServer.server.address().port;
+const emailPort = emailServer.address().port;
 const port = 32000 + Math.floor(Math.random() * 20000);
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(
@@ -54,10 +43,10 @@ const server = spawn(
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
       ZENTRIX_ADMIN_PASSCODE: "", // Keep production admin credentials out of the isolated smoke-test server.
-      SES_SMTP_HOST: "127.0.0.1",
-      SES_SMTP_PORT: String(emailPort),
-      SES_SMTP_USER: "smoke-user",
-      SES_SMTP_PASSWORD: "smoke-password",
+      AWS_REGION: "eu-north-1",
+      AWS_ACCESS_KEY_ID: "smoke-access-key",
+      AWS_SECRET_ACCESS_KEY: "smoke-secret-key",
+      AWS_SES_ENDPOINT: `http://127.0.0.1:${emailPort}`,
       EMAIL_FROM: "ZENTRIX Test <no-reply@zentrix.test>",
     },
     stdio: ["ignore", "pipe", "pipe"],
