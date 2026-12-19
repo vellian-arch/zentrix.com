@@ -2591,7 +2591,7 @@ async function executeAgreementPayout(
 
   // A fast webhook may have confirmed the transfer while the API request
   // was still returning. Never overwrite that confirmed state with PENDING.
-  if (agr.payoutStatus === "DISPATCHED" && agr.payoutReference === payoutRef) {
+  if ((agr.payoutStatus as ProjectAgreement["payoutStatus"]) === "DISPATCHED" && agr.payoutReference === payoutRef) {
     return true;
   }
 
