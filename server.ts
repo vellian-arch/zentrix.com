@@ -3,6 +3,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { Pool } from "pg";
 import { createServer as createViteServer } from "vite";
 import type {
   ApplicationStatus,
@@ -47,6 +48,7 @@ import {
 } from "./payments.ts";
 
 const configuredDataDir = process.env.ZENTRIX_DATA_DIR?.trim();
+const configuredDatabaseUrl = process.env.DATABASE_URL?.trim();
 const DATA_DIR = path.resolve(configuredDataDir || path.join(process.cwd(), "data"));
 const PRIMARY_STORE_FILE = path.join(DATA_DIR, "zentrix-store.json");
 const FALLBACK_STORE_FILE = "/tmp/zentrix-marketplace-store-v2.json";
@@ -97,7 +99,7 @@ function resolveDataPath(primary: string, fallback: string): string {
 const STORE_FILE = resolveDataPath(PRIMARY_STORE_FILE, FALLBACK_STORE_FILE);
 const AUTH_FILE = resolveDataPath(PRIMARY_AUTH_FILE, FALLBACK_AUTH_FILE);
 
-if (process.env.NODE_ENV === "production" && !configuredDataDir) {
+if (process.env.NODE_ENV === "production" && !configuredDataDir && !configuredDatabaseUrl) {
   console.warn(
     "ZENTRIX_DATA_DIR is not configured. Local application data may be lost when the hosting instance restarts or redeploys. Mount a persistent disk and set ZENTRIX_DATA_DIR to its mount path."
   );
@@ -138,14 +140,26 @@ interface AuthSecretsStore {
   emailVerificationTokens: Record<string, PasswordResetRecord>;
 }
 
+let databasePool: Pool | null = null;
+let runtimeStore: StoreState | null = null;
+let runtimeAuthSecrets: AuthSecretsStore | null = null;
+let storeWriteQueue: Promise<void> = Promise.resolve();
+let authWriteQueue: Promise<void> = Promise.resolve();
+
+function createEmptyAuthSecrets(): AuthSecretsStore {
+  return {
+    userPasswordHashes: {},
+    tokenVersions: {},
+    passwordResetTokens: {},
+    emailVerificationTokens: {},
+  };
+}
+
 function loadAuthSecrets(): AuthSecretsStore {
+  if (runtimeAuthSecrets) return runtimeAuthSecrets;
   if (!fs.existsSync(AUTH_FILE)) {
-    return {
-      userPasswordHashes: {},
-      tokenVersions: {},
-      passwordResetTokens: {},
-      emailVerificationTokens: {},
-    };
+    runtimeAuthSecrets = createEmptyAuthSecrets();
+    return runtimeAuthSecrets;
   }
   let parsed: AuthSecretsStore;
   try {
@@ -156,7 +170,7 @@ function loadAuthSecrets(): AuthSecretsStore {
       { cause: error }
     );
   }
-  return {
+  runtimeAuthSecrets = {
     sessionSigningKey: parsed.sessionSigningKey,
     adminCredentialHash: parsed.adminCredentialHash,
     userPasswordHashes: parsed.userPasswordHashes ?? {},
@@ -164,12 +178,27 @@ function loadAuthSecrets(): AuthSecretsStore {
     passwordResetTokens: parsed.passwordResetTokens ?? {},
     emailVerificationTokens: parsed.emailVerificationTokens ?? {},
   };
+  return runtimeAuthSecrets;
 }
 
-function saveAuthSecrets(secrets: AuthSecretsStore): void {
-  writeJsonAtomically(AUTH_FILE, secrets);
+function saveAuthSecrets(secrets: AuthSecretsStore): Promise<void> {
+  runtimeAuthSecrets = secrets;
+  if (!databasePool) {
+    writeJsonAtomically(AUTH_FILE, secrets);
+    return Promise.resolve();
+  }
+  const payload = JSON.stringify(secrets);
+  authWriteQueue = authWriteQueue.then(async () => {
+    await databasePool!.query(
+      `INSERT INTO zentrix_runtime_documents (document_key, payload, updated_at)
+       VALUES ('authentication', $1::jsonb, now())
+       ON CONFLICT (document_key)
+       DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()`,
+      [payload]
+    );
+  });
+  return authWriteQueue;
 }
-
 function isTransactionalEmailConfigured(): boolean {
   return Boolean(
     process.env.RESEND_API_KEY?.trim() &&
@@ -235,7 +264,7 @@ function getSessionSecret(): string {
 
   const generated = crypto.randomBytes(32).toString("hex");
   secrets.sessionSigningKey = generated;
-  saveAuthSecrets(secrets);
+  void saveAuthSecrets(secrets);
   cachedSessionSecret = generated;
   return generated;
 }
@@ -245,11 +274,11 @@ function getTokenVersion(userId: string, secrets?: AuthSecretsStore): number {
   return s.tokenVersions[userId] ?? 1;
 }
 
-function bumpTokenVersion(userId: string): number {
+async function bumpTokenVersion(userId: string): Promise<number> {
   const secrets = loadAuthSecrets();
   const next = (secrets.tokenVersions[userId] ?? 1) + 1;
   secrets.tokenVersions[userId] = next;
-  saveAuthSecrets(secrets);
+  await saveAuthSecrets(secrets);
   return next;
 }
 
@@ -1645,6 +1674,48 @@ function createSeedState(): StoreState {
   };
 }
 
+function createEmptyState(): StoreState {
+  const seed = createSeedState();
+  const adminUser: UserAccount = {
+    id: `user_admin_${crypto.randomBytes(8).toString("hex")}`,
+    firstName: "ZENTRIX",
+    lastName: "Administrator",
+    email: process.env.ZENTRIX_ADMIN_EMAIL?.trim().toLowerCase() || "admin@zentrix.dev",
+    role: "ADMIN",
+    emailVerified: true,
+    status: "ACTIVE",
+  };
+  return {
+    ...seed,
+    users: [adminUser],
+    currentUserId: "",
+    platformSettings: {
+      automaticPayoutsEnabled: true,
+      stripeMode: "SANDBOX",
+      paypalMode: "SANDBOX",
+      payoneerMode: "SANDBOX",
+      platformCommissionRate: 40,
+    },
+    freelancerProfile: createEmptyFreelancerProfile(""),
+    freelancerProfiles: {},
+    publicPortfolio: [],
+    publicFreelancerProfiles: {},
+    companies: [],
+    jobs: [],
+    bookmarks: [],
+    bookmarksByUser: {},
+    applications: [],
+    agreements: [],
+    payoutAccounts: [],
+    disputes: [],
+    webhookEvents: [],
+    notifications: [],
+    hackathons: [],
+    publicEscrowVolume: 0,
+    gatewayStatus: undefined,
+  };
+}
+
 function createEmptyFreelancerProfile(userId: string): FreelancerProfile {
   return {
     userId,
@@ -1720,6 +1791,7 @@ function findPortfolioItem(state: StoreState, itemId: string): PortfolioItem | u
 }
 
 function loadStore(): StoreState {
+  if (runtimeStore) return runtimeStore;
   if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, "utf8");
       let parsed: StoreState;
@@ -1828,12 +1900,115 @@ function loadStore(): StoreState {
       return parsed;
   }
   const seed = createSeedState();
-  saveStore(seed);
+  writeJsonAtomically(STORE_FILE, seed);
+  runtimeStore = seed;
   return seed;
 }
 
-function saveStore(state: StoreState): void {
-  writeJsonAtomically(STORE_FILE, state);
+async function saveStore(state: StoreState): Promise<void> {
+  runtimeStore = state;
+  if (!databasePool) {
+    writeJsonAtomically(STORE_FILE, state);
+    return;
+  }
+  const payload = JSON.stringify(state);
+  storeWriteQueue = storeWriteQueue.then(async () => {
+    await databasePool!.query(
+      `INSERT INTO zentrix_runtime_documents (document_key, payload, updated_at)
+       VALUES ('marketplace', $1::jsonb, now())
+       ON CONFLICT (document_key)
+       DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()`,
+      [payload]
+    );
+  });
+  await storeWriteQueue;
+}
+
+async function initializePostgresPersistence(): Promise<void> {
+  if (!configuredDatabaseUrl) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("DATABASE_URL is required in production. Refusing to start with temporary JSON storage.");
+    }
+    return;
+  }
+
+  databasePool = new Pool({
+    connectionString: configuredDatabaseUrl,
+    max: 5,
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    application_name: "zentrix-marketplace",
+  });
+  databasePool.on("error", (error) => {
+    console.error("ZENTRIX PostgreSQL pool error:", error);
+  });
+
+  await databasePool.query("SELECT 1");
+  await databasePool.query(`
+    CREATE TABLE IF NOT EXISTS zentrix_runtime_documents (
+      document_key text PRIMARY KEY,
+      payload jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  const stateResult = await databasePool.query(
+    "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'marketplace'"
+  );
+  if (stateResult.rows.length > 0) {
+    const stored = stateResult.rows[0].payload;
+    runtimeStore = typeof stored === "string" ? JSON.parse(stored) as StoreState : stored as StoreState;
+    if (!runtimeStore || !Array.isArray(runtimeStore.users) || !Array.isArray(runtimeStore.jobs)) {
+      throw new Error("The PostgreSQL marketplace document is invalid. Refusing to replace it.");
+    }
+    ensureUserMaps(runtimeStore);
+    if (runtimeStore.platformSettings) runtimeStore.platformSettings.platformCommissionRate = 40;
+  } else {
+    const initialState = createEmptyState();
+    const inserted = await databasePool.query(
+      `INSERT INTO zentrix_runtime_documents (document_key, payload)
+       VALUES ('marketplace', $1::jsonb)
+       ON CONFLICT (document_key) DO NOTHING
+       RETURNING payload`,
+      [JSON.stringify(initialState)]
+    );
+    if (inserted.rows.length > 0) {
+      runtimeStore = initialState;
+    } else {
+      const retry = await databasePool.query(
+        "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'marketplace'"
+      );
+      const stored = retry.rows[0]?.payload;
+      runtimeStore = typeof stored === "string" ? JSON.parse(stored) as StoreState : stored as StoreState;
+    }
+  }
+
+  const authResult = await databasePool.query(
+    "SELECT payload FROM zentrix_runtime_documents WHERE document_key = 'authentication'"
+  );
+  if (authResult.rows.length > 0) {
+    const stored = authResult.rows[0].payload;
+    const parsed = (typeof stored === "string" ? JSON.parse(stored) : stored) as AuthSecretsStore;
+    runtimeAuthSecrets = {
+      sessionSigningKey: parsed.sessionSigningKey,
+      adminCredentialHash: parsed.adminCredentialHash,
+      userPasswordHashes: parsed.userPasswordHashes ?? {},
+      tokenVersions: parsed.tokenVersions ?? {},
+      passwordResetTokens: parsed.passwordResetTokens ?? {},
+      emailVerificationTokens: parsed.emailVerificationTokens ?? {},
+    };
+  } else {
+    runtimeAuthSecrets = createEmptyAuthSecrets();
+  }
+
+  if (!runtimeAuthSecrets.sessionSigningKey || runtimeAuthSecrets.sessionSigningKey.length < 32) {
+    runtimeAuthSecrets.sessionSigningKey = crypto.randomBytes(32).toString("hex");
+    await saveAuthSecrets(runtimeAuthSecrets);
+  } else if (authResult.rows.length === 0) {
+    await saveAuthSecrets(runtimeAuthSecrets);
+  }
+
+  console.log("ZENTRIX PostgreSQL persistence initialized successfully.");
 }
 
 function addNotification(
@@ -2881,12 +3056,12 @@ async function startServer() {
           const agr = state.agreements.find((a) => a.id === meta.agreementId);
           if (agr && applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", txRef)) {
             await executeAgreementPayout(state, agr);
-            saveStore(state);
+            await saveStore(state);
           }
         } else if (meta.kind === "HACKATHON" && meta.hackathonId) {
           const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
           if (hack && applyHackathonFunding(state, hack, "STRIPE", txRef)) {
-            saveStore(state);
+            await saveStore(state);
           }
         }
       } else if (event.type === "account.updated") {
@@ -2921,7 +3096,7 @@ async function startServer() {
               }
             }
           }
-          if (changed) saveStore(state);
+          if (changed) await saveStore(state);
         }
       }
 
@@ -2969,13 +3144,13 @@ async function startServer() {
           const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
           if (agr && applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", txRef)) {
             await executeAgreementPayout(state, agr);
-            saveStore(state);
+            await saveStore(state);
           }
         } else if (customId.startsWith("hack:")) {
           const [, hackathonId] = customId.split(":");
           const hack = state.hackathons.find((h) => h.id === hackathonId);
           if (hack && applyHackathonFunding(state, hack, "PAYPAL", txRef)) {
-            saveStore(state);
+            await saveStore(state);
           }
         }
       }
@@ -3043,12 +3218,12 @@ async function startServer() {
             applyAgreementInstallmentPayment(state, agr, meta.stage, "PAYONEER", txRef)
           ) {
             await executeAgreementPayout(state, agr);
-            saveStore(state);
+            await saveStore(state);
           }
         } else if (meta.kind === "HACKATHON" && meta.hackathonId) {
           const hack = state.hackathons.find((h) => h.id === meta.hackathonId);
           if (hack && applyHackathonFunding(state, hack, "PAYONEER", txRef)) {
-            saveStore(state);
+            await saveStore(state);
           }
         }
       } else if (
@@ -3084,7 +3259,7 @@ async function startServer() {
             }
           }
         }
-        if (changed) saveStore(state);
+        if (changed) await saveStore(state);
       }
 
       res.json({ received: true });
@@ -3142,15 +3317,34 @@ async function startServer() {
     return user;
   }
 
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", async (_req, res) => {
+    let databaseConnected = false;
+    if (databasePool) {
+      try {
+        await databasePool.query("SELECT 1");
+        databaseConnected = true;
+      } catch {
+        res.status(503).json({
+          ok: false,
+          databaseConfigured: true,
+          databaseConnected: false,
+          persistentStorageConfigured: false,
+          transactionalEmailConfigured: isTransactionalEmailConfigured(),
+        });
+        return;
+      }
+    }
     res.json({
       ok: true,
-      persistentStorageConfigured: Boolean(configuredDataDir),
+      databaseConfigured: Boolean(databasePool),
+      databaseConnected,
+      storageProvider: databasePool ? "postgresql" : configuredDataDir ? "persistent-disk" : "local-json",
+      persistentStorageConfigured: Boolean(databasePool) || Boolean(configuredDataDir),
       transactionalEmailConfigured: isTransactionalEmailConfigured(),
     });
   });
 
-  app.get("/api/marketplace/bootstrap", (req, res) => {
+  app.get("/api/marketplace/bootstrap", async (req, res) => {
     const state = loadStore();
     const authUser = resolveAuthenticatedUser(req, state);
 
@@ -3182,24 +3376,24 @@ async function startServer() {
   });
 
   // Auth
-  app.post("/api/auth/switch-role", rateLimitAuth, (_req, res) => {
+  app.post("/api/auth/switch-role", rateLimitAuth, async (_req, res) => {
     res.status(403).json({
       message:
         "Demo workspace switching is disabled. Sign in with your account credentials or create a new account.",
     });
   });
 
-  app.post("/api/auth/logout", (req, res) => {
+  app.post("/api/auth/logout", async (req, res) => {
     const state = loadStore();
     const authUser = resolveAuthenticatedUser(req, state);
     if (authUser) {
-      bumpTokenVersion(authUser.id);
+      await bumpTokenVersion(authUser.id);
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
-  app.post("/api/auth/admin-claim", rateLimitAdminAuth, (req, res) => {
+  app.post("/api/auth/admin-claim", rateLimitAdminAuth, async (req, res) => {
     if (isAdminConfigured()) {
       res.status(409).json({
         message: "Admin security credential is already configured. Please unlock with your passcode.",
@@ -3223,7 +3417,7 @@ async function startServer() {
     secrets.adminCredentialHash = hashSecret(passcode.trim());
     const nextTv = (secrets.tokenVersions[adminUser.id] ?? 1) + 1;
     secrets.tokenVersions[adminUser.id] = nextTv;
-    saveAuthSecrets(secrets);
+    await saveAuthSecrets(secrets);
 
     const token = issueSessionToken(adminUser, nextTv);
     setSessionCookie(req, res, token);
@@ -3233,11 +3427,11 @@ async function startServer() {
       "Operator passcode configured and verified for Admin Operations.",
       "SYSTEM"
     );
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ user: adminUser, token, adminConfigured: true });
   });
 
-  app.post("/api/auth/admin-login", rateLimitAdminAuth, (req, res) => {
+  app.post("/api/auth/admin-login", rateLimitAdminAuth, async (req, res) => {
     if (!isAdminConfigured()) {
       res.status(409).json({
         message: "Admin passcode has not been initialized yet. Complete first-run setup.",
@@ -3264,16 +3458,16 @@ async function startServer() {
     res.json({ user: adminUser, token, adminConfigured: true });
   });
 
-  app.post("/api/auth/admin-logout", (req, res) => {
+  app.post("/api/auth/admin-logout", async (req, res) => {
     const state = loadStore();
     const adminUser = requireRole(req, res, state, ["ADMIN"]);
     if (!adminUser) return;
-    bumpTokenVersion(adminUser.id);
+    await bumpTokenVersion(adminUser.id);
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
-  app.post("/api/auth/login", rateLimitAuth, (req, res) => {
+  app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
     const { email, password, role } = req.body as {
       email?: string;
       password?: string;
@@ -3357,7 +3551,7 @@ async function startServer() {
         userId: user.id,
         expiresAt: now + 15 * 60_000,
       };
-      saveAuthSecrets(secrets);
+      await saveAuthSecrets(secrets);
       const resetUrl = new URL("/reset-password", resolveAppBaseUrl(req));
       resetUrl.searchParams.set("token", rawToken);
       try {
@@ -3369,7 +3563,7 @@ async function startServer() {
         });
       } catch (error) {
         delete secrets.passwordResetTokens[tokenHash];
-        saveAuthSecrets(secrets);
+        await saveAuthSecrets(secrets);
         res.status(502).json({
           message: error instanceof Error ? error.message : "Could not send the password reset email.",
         });
@@ -3382,7 +3576,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/auth/reset-password", rateLimitAuth, (req, res) => {
+  app.post("/api/auth/reset-password", rateLimitAuth, async (req, res) => {
     const { password, resetToken } = req.body as {
       password?: string;
       resetToken?: string;
@@ -3432,7 +3626,7 @@ async function startServer() {
     secrets.userPasswordHashes[targetUser.id] = hashSecret(password);
     const nextTv = (secrets.tokenVersions[targetUser.id] ?? 1) + 1;
     secrets.tokenVersions[targetUser.id] = nextTv;
-    saveAuthSecrets(secrets);
+    await saveAuthSecrets(secrets);
 
     addNotification(
       state,
@@ -3441,7 +3635,7 @@ async function startServer() {
       "SYSTEM",
       [targetUser.id]
     );
-    saveStore(state);
+    await saveStore(state);
     const newToken = issueSessionToken(targetUser, nextTv);
     setSessionCookie(req, res, newToken);
     res.json({ ok: true, token: newToken });
@@ -3468,7 +3662,7 @@ async function startServer() {
       }
       delete secrets.emailVerificationTokens[tokenHash];
       targetUser.emailVerified = true;
-      saveAuthSecrets(secrets);
+      await saveAuthSecrets(secrets);
       addNotification(
         state,
         "Email verified",
@@ -3476,7 +3670,7 @@ async function startServer() {
         "SYSTEM",
         [targetUser.id]
       );
-      saveStore(state);
+      await saveStore(state);
       const sessionToken = issueSessionToken(
         targetUser,
         secrets.tokenVersions[targetUser.id] ?? 1
@@ -3513,7 +3707,7 @@ async function startServer() {
       userId: caller.id,
       expiresAt: Date.now() + 30 * 60_000,
     };
-    saveAuthSecrets(secrets);
+    await saveAuthSecrets(secrets);
     const verificationUrl = new URL("/verify-email", resolveAppBaseUrl(req));
     verificationUrl.searchParams.set("token", newRawToken);
     try {
@@ -3525,7 +3719,7 @@ async function startServer() {
       });
     } catch (error) {
       delete secrets.emailVerificationTokens[tokenHash];
-      saveAuthSecrets(secrets);
+      await saveAuthSecrets(secrets);
       res.status(502).json({
         message: error instanceof Error ? error.message : "Could not send the verification email.",
       });
@@ -3644,8 +3838,8 @@ async function startServer() {
       userId: newUser.id,
       expiresAt: Date.now() + 30 * 60_000,
     };
-    saveAuthSecrets(secrets);
-    saveStore(state);
+    await saveAuthSecrets(secrets);
+    await saveStore(state);
 
     let verificationEmailSent = false;
     if (isTransactionalEmailConfigured()) {
@@ -3673,7 +3867,7 @@ async function startServer() {
   });
 
   // Notifications
-  app.post("/api/notifications/mark-read", (req, res) => {
+  app.post("/api/notifications/mark-read", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state);
     if (!user) return;
@@ -3686,14 +3880,14 @@ async function startServer() {
         ];
       }
     });
-    saveStore(state);
+    await saveStore(state);
     res.json({
       notifications: sanitizeNotificationsForViewer(state.notifications, user),
     });
   });
 
   // Jobs
-  app.get("/api/jobs", (req, res) => {
+  app.get("/api/jobs", async (req, res) => {
     const state = loadStore();
     const q = String(req.query.search ?? "").trim().toLowerCase();
     const employmentType = String(req.query.employmentType ?? "").trim();
@@ -3721,7 +3915,7 @@ async function startServer() {
     res.json({ data: filtered.map((job) => sanitizeJobForViewer(job, null)) });
   });
 
-  app.post("/api/jobs", (req, res) => {
+  app.post("/api/jobs", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
@@ -3806,11 +4000,11 @@ async function startServer() {
 
     state.jobs.unshift(newJob);
     if (org) org.openRolesCount += 1;
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ job: newJob });
   });
 
-  app.patch("/api/jobs/:jobId/status", (req, res) => {
+  app.patch("/api/jobs/:jobId/status", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
@@ -3841,11 +4035,11 @@ async function startServer() {
         ).length;
       }
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ job });
   });
 
-  app.post("/api/bookmarks/toggle", (req, res) => {
+  app.post("/api/bookmarks/toggle", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state);
     if (!user) return;
@@ -3863,11 +4057,11 @@ async function startServer() {
     if (user.id === "user_freelancer_1") {
       state.bookmarks = next;
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ bookmarks: next });
   });
 
-  app.post("/api/jobs/:jobId/apply", (req, res) => {
+  app.post("/api/jobs/:jobId/apply", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -3956,7 +4150,7 @@ async function startServer() {
       "AGREEMENT",
       getJobOwnerNotificationRecipients(state, job)
     );
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({
       application: sanitizeApplicationForViewer(
         appItem,
@@ -3966,7 +4160,7 @@ async function startServer() {
     });
   });
 
-  app.patch("/api/applications/:applicationId/status", (req, res) => {
+  app.patch("/api/applications/:applicationId/status", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
     if (!user) return;
@@ -4047,7 +4241,7 @@ async function startServer() {
       agreement = createAgreementForApplication(state, appItem.id);
     }
 
-    saveStore(state);
+    await saveStore(state);
     res.json({
       application: sanitizeApplicationForViewer(
         appItem,
@@ -4059,7 +4253,7 @@ async function startServer() {
   });
 
   // Agreements, Checkout (40% Upfront / 60% Completion), Delivery & Payouts
-  app.post("/api/agreements/:agreementId/confirm", (req, res) => {
+  app.post("/api/agreements/:agreementId/confirm", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state);
     if (!user) return;
@@ -4099,7 +4293,7 @@ async function startServer() {
         agr.deliveryStatus = "IN_PROGRESS";
       }
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
   });
 
@@ -4291,7 +4485,7 @@ async function startServer() {
 
     applyAgreementInstallmentPayment(state, agr, stage, chosenProvider, txRef);
     await executeAgreementPayout(state, agr);
-    saveStore(state);
+    await saveStore(state);
     res.json({
       mode: "SANDBOX",
       referenceId: txRef,
@@ -4350,7 +4544,7 @@ async function startServer() {
         }
         applyAgreementInstallmentPayment(state, agr, meta.stage, "STRIPE", session.id);
         await executeAgreementPayout(state, agr);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: session.id,
           agreement: sanitizeAgreementForViewer(agr, user.role),
@@ -4371,7 +4565,7 @@ async function startServer() {
           return;
         }
         applyHackathonFunding(state, hack, "STRIPE", session.id);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: session.id,
           hackathon: sanitizeHackathonForViewer(hack, user),
@@ -4423,7 +4617,7 @@ async function startServer() {
         const stage = rawStage === "COMPLETION_60" ? "COMPLETION_60" : "UPFRONT_40";
         applyAgreementInstallmentPayment(state, agr, stage, "PAYPAL", capture.captureId);
         await executeAgreementPayout(state, agr);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: capture.captureId,
           agreement: sanitizeAgreementForViewer(agr, user.role),
@@ -4445,7 +4639,7 @@ async function startServer() {
           return;
         }
         applyHackathonFunding(state, hack, "PAYPAL", capture.captureId);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: capture.captureId,
           hackathon: sanitizeHackathonForViewer(hack, user),
@@ -4508,7 +4702,7 @@ async function startServer() {
           checkout.transactionRef
         );
         await executeAgreementPayout(state, agr);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: checkout.transactionRef,
           agreement: sanitizeAgreementForViewer(agr, user.role),
@@ -4531,7 +4725,7 @@ async function startServer() {
           return;
         }
         applyHackathonFunding(state, hack, "PAYONEER", checkout.transactionRef);
-        saveStore(state);
+        await saveStore(state);
         res.json({
           referenceId: checkout.transactionRef,
           hackathon: sanitizeHackathonForViewer(hack, user),
@@ -4545,7 +4739,7 @@ async function startServer() {
     res.status(400).json({ message: "Unsupported payment provider." });
   });
 
-  app.post("/api/agreements/:agreementId/deliver", (req, res) => {
+  app.post("/api/agreements/:agreementId/deliver", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["FREELANCER", "ADMIN"]);
     if (!user) return;
@@ -4598,7 +4792,7 @@ async function startServer() {
       "DELIVERY",
       getAgreementNotificationRecipients(state, agr)
     );
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
   });
 
@@ -4646,12 +4840,12 @@ async function startServer() {
       "DELIVERY",
       getAgreementNotificationRecipients(state, agr)
     );
-    saveStore(state);
+    await saveStore(state);
     res.json({ agreement: sanitizeAgreementForViewer(agr, user.role) });
   });
 
   // Disputes & Refunds
-  app.post("/api/agreements/:agreementId/disputes", (req, res) => {
+  app.post("/api/agreements/:agreementId/disputes", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state);
     if (!user) return;
@@ -4726,11 +4920,11 @@ async function startServer() {
       "DISPUTE",
       getAgreementNotificationRecipients(state, agr)
     );
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ dispute });
   });
 
-  app.post("/api/admin/disputes/:disputeId/message", (req, res) => {
+  app.post("/api/admin/disputes/:disputeId/message", async (req, res) => {
     const state = loadStore();
     const sender = requireRole(req, res, state, ["ADMIN"]);
     if (!sender) return;
@@ -4763,7 +4957,7 @@ async function startServer() {
     if (disp.status === "OPEN") {
       disp.status = "UNDER_REVIEW";
     }
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ dispute: disp });
   });
 
@@ -4838,7 +5032,7 @@ async function startServer() {
       "DISPUTE",
       agr ? getAgreementNotificationRecipients(state, agr) : []
     );
-    saveStore(state);
+    await saveStore(state);
     res.json({ dispute: disp, agreement: agr });
   });
 
@@ -4881,7 +5075,7 @@ async function startServer() {
     }
 
     const dispatched = await executeAgreementPayout(state, agr);
-    saveStore(state);
+    await saveStore(state);
     if (!dispatched) {
       res.status(502).json({
         message: "Gateway payout transfer could not complete and remains queued for retry.",
@@ -4910,18 +5104,18 @@ async function startServer() {
     }
     const dispatched = await executeHackathonWinnerPayouts(state, hack, true);
     if (!dispatched) {
-      saveStore(state);
+      await saveStore(state);
       res.status(400).json({
         message:
           "One or more winners still need an enabled Stripe, PayPal, or Payoneer payout destination.",
       });
       return;
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ hackathon: sanitizeHackathonForViewer(hack, adminUser) });
   });
 
-  app.patch("/api/admin/settings", (req, res) => {
+  app.patch("/api/admin/settings", async (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state, ["ADMIN"])) return;
     const body = req.body as {
@@ -4981,11 +5175,11 @@ async function startServer() {
       state.platformSettings.payoneerMode = body.payoneerMode;
     }
 
-    saveStore(state);
+    await saveStore(state);
     res.json({ platformSettings: state.platformSettings });
   });
 
-  app.patch("/api/admin/organizations/:orgId/verification", (req, res) => {
+  app.patch("/api/admin/organizations/:orgId/verification", async (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state, ["ADMIN"])) return;
     const org = state.companies.find((c) => c.id === req.params.orgId);
@@ -5012,11 +5206,11 @@ async function startServer() {
       "SYSTEM",
       state.users.filter((account) => account.organizationId === org.id).map((account) => account.id)
     );
-    saveStore(state);
+    await saveStore(state);
     res.json({ company: org });
   });
 
-  app.patch("/api/admin/skills/:skillId/verify", (req, res) => {
+  app.patch("/api/admin/skills/:skillId/verify", async (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state, ["ADMIN"])) return;
     ensureUserMaps(state);
@@ -5037,11 +5231,11 @@ async function startServer() {
       return;
     }
     skill.verified = Boolean(req.body?.verified);
-    saveStore(state);
+    await saveStore(state);
     res.json({ skill });
   });
 
-  app.patch("/api/admin/users/:userId/status", (req, res) => {
+  app.patch("/api/admin/users/:userId/status", async (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state, ["ADMIN"])) return;
     const user = state.users.find((u) => u.id === req.params.userId);
@@ -5060,14 +5254,14 @@ async function startServer() {
     }
     user.status = nextStatus;
     if (nextStatus === "SUSPENDED") {
-      bumpTokenVersion(user.id);
+      await bumpTokenVersion(user.id);
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ user });
   });
 
   // Freelancer profile, skills, portfolio & payout accounts
-  app.put("/api/freelancer/profile", (req, res) => {
+  app.put("/api/freelancer/profile", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -5132,11 +5326,11 @@ async function startServer() {
     if (account && typeof avatarUrl === "string") {
       account.avatarUrl = avatarUrl.trim() || undefined;
     }
-    saveStore(state);
+    await saveStore(state);
     res.json({ profile: updated });
   });
 
-  app.post("/api/freelancer/skills", (req, res) => {
+  app.post("/api/freelancer/skills", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -5167,11 +5361,11 @@ async function startServer() {
       verified: false,
     };
     profile.skills.push(skill);
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ skill, skills: profile.skills });
   });
 
-  app.delete("/api/freelancer/skills/:skillId", (req, res) => {
+  app.delete("/api/freelancer/skills/:skillId", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -5179,11 +5373,11 @@ async function startServer() {
     profile.skills = profile.skills.filter(
       (s) => s.id !== req.params.skillId
     );
-    saveStore(state);
+    await saveStore(state);
     res.json({ skills: profile.skills });
   });
 
-  app.post("/api/freelancer/portfolio", (req, res) => {
+  app.post("/api/freelancer/portfolio", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -5239,11 +5433,11 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     profile.portfolio.unshift(item);
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ item, portfolio: profile.portfolio });
   });
 
-  app.delete("/api/freelancer/portfolio/:itemId", (req, res) => {
+  app.delete("/api/freelancer/portfolio/:itemId", async (req, res) => {
     const state = loadStore();
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
@@ -5251,7 +5445,7 @@ async function startServer() {
     profile.portfolio = profile.portfolio.filter(
       (p) => p.id !== req.params.itemId
     );
-    saveStore(state);
+    await saveStore(state);
     res.json({ portfolio: profile.portfolio });
   });
 
@@ -5424,7 +5618,7 @@ async function startServer() {
       }
     }
 
-    saveStore(state);
+    await saveStore(state);
     res.json({
       onboardingUrl,
       payoutAccounts: state.payoutAccounts.filter((p) => p.userId === freelancer.id),
@@ -5483,12 +5677,12 @@ async function startServer() {
       }
     }
 
-    saveStore(state);
+    await saveStore(state);
     res.json({ payoutAccounts: myAccounts });
   });
 
   // Community: Company Reviews & Repository Starring
-  app.post("/api/companies/:companyId/reviews", (req, res) => {
+  app.post("/api/companies/:companyId/reviews", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
@@ -5546,11 +5740,11 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     company.reviews.unshift(review);
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ review, company });
   });
 
-  app.post("/api/portfolio/:itemId/star", (req, res) => {
+  app.post("/api/portfolio/:itemId/star", async (req, res) => {
     const state = loadStore();
     if (!requireRole(req, res, state)) return;
     const item = findPortfolioItem(state, req.params.itemId);
@@ -5559,12 +5753,12 @@ async function startServer() {
       return;
     }
     item.stars += 1;
-    saveStore(state);
+    await saveStore(state);
     res.json({ item });
   });
 
   // Sponsored Hackathons: Creation, Sponsor-to-ZENTRIX Escrow, Judging & Automated 40% Commission Winner Payouts
-  app.post("/api/hackathons", (req, res) => {
+  app.post("/api/hackathons", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["COMPANY", "ADMIN"]);
     if (!user) return;
@@ -5741,7 +5935,7 @@ async function startServer() {
       "SYSTEM",
       getHackathonNotificationRecipients(state, newHack)
     );
-    saveStore(state);
+    await saveStore(state);
     res.status(201).json({ hackathon: sanitizeHackathonForViewer(newHack, user) });
   });
 
@@ -5914,7 +6108,7 @@ async function startServer() {
           : `PP_HACK_${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
     applyHackathonFunding(state, hack, chosenProvider, txRef);
-    saveStore(state);
+    await saveStore(state);
     res.json({
       mode: "SANDBOX",
       referenceId: txRef,
@@ -5922,7 +6116,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/hackathons/:hackathonId/register", (req, res) => {
+  app.post("/api/hackathons/:hackathonId/register", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
@@ -5959,11 +6153,11 @@ async function startServer() {
       registeredAt: existingReg?.registeredAt || new Date().toISOString(),
     };
     hack.registrations[user.id] = record;
-    saveStore(state);
+    await saveStore(state);
     res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
   });
 
-  app.post("/api/hackathons/:hackathonId/submit", (req, res) => {
+  app.post("/api/hackathons/:hackathonId/submit", async (req, res) => {
     const state = loadStore();
     const user = requireRole(req, res, state, ["FREELANCER"]);
     if (!user) return;
@@ -6029,7 +6223,7 @@ async function startServer() {
       hack.entries.push(entry);
     }
 
-    saveStore(state);
+    await saveStore(state);
     res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
   });
 
@@ -6187,7 +6381,7 @@ async function startServer() {
 
     // Automatically disburse remaining 60% net pool from ZENTRIX to winners
     await executeHackathonWinnerPayouts(state, hack);
-    saveStore(state);
+    await saveStore(state);
     res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
   });
 
@@ -6215,7 +6409,7 @@ async function startServer() {
     );
     app.use("/src/assets", express.static(path.resolve(distDir, "src/assets")));
     app.use(express.static(distDir));
-    app.get("*", (_req, res) => {
+    app.get("*", async (_req, res) => {
       res.sendFile(path.resolve(distDir, "index.html"));
     });
   }
@@ -6227,4 +6421,10 @@ app.listen(PORT, "0.0.0.0", () => {
 });
 }
 
-void startServer();
+void (async () => {
+  await initializePostgresPersistence();
+  await startServer();
+})().catch((error) => {
+  console.error("ZENTRIX startup failed:", error);
+  process.exitCode = 1;
+});
