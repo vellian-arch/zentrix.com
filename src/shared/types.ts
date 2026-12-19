@@ -229,7 +229,9 @@ export interface ProjectAgreement {
   deliveryStatus: "NOT_STARTED" | "IN_PROGRESS" | "SUBMITTED" | "REVISION_REQUESTED" | "APPROVED";
   submissions: DeliverySubmission[];
   installments: Installment[];
-  payoutStatus: "NOT_READY" | "HELD_NO_DESTINATION" | "FAILED" | "DISPATCHED";
+  payoutStatus: "NOT_READY" | "HELD_NO_DESTINATION" | "FAILED" | "PENDING" | "DISPATCHED";
+  payoutReference?: string | null;
+  payoutAttempt?: number;
   payoutDispatchedAt: string | null;
   payoutDestinationLabel: string | null;
 }
@@ -285,6 +287,7 @@ export interface WebhookEvent {
   amount: number;
   currency: string;
   status: "PROCESSED" | "RETRY_QUEUED";
+  providerEventId?: string;
   receivedAt: string;
 }
 
