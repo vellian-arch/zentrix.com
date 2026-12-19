@@ -1828,11 +1828,39 @@ function removeLegacyStripeData(state: StoreState): boolean {
       delete hackathon.sponsorFundingProvider;
       changed = true;
     }
+    let unverifiedWinnerPayoutFound = false;
     for (const entry of hackathon.entries ?? []) {
       if (entry.payoutDestinationLabel?.toLowerCase().includes("stripe")) {
         entry.payoutDestinationLabel = "Historical payout destination";
         changed = true;
       }
+
+      // Older code treated a successful dispatch API response as proof of
+      // payment and wrote a synthetic COMPLETED event without a provider event
+      // ID. Reopen those records for reconciliation instead of showing winners
+      // as paid without verified Payoneer confirmation.
+      const syntheticCompletion = (state.webhookEvents ?? []).find(
+        (event) =>
+          event.provider === "PAYONEER" &&
+          event.agreementId === hackathon.id &&
+          event.referenceId === entry.payoutReference &&
+          event.eventType === "PAYONEER.PAYOUT.COMPLETED" &&
+          !event.providerEventId
+      );
+      if (entry.payoutStatus === "DISPATCHED" && syntheticCompletion) {
+        entry.payoutStatus = "PENDING";
+        entry.payoutAttemptReference ??= `${hackathon.id}_${entry.id}`;
+        entry.paidAt = null;
+        syntheticCompletion.eventType = "PAYONEER.PAYOUT.AWAITING_RECONCILIATION";
+        syntheticCompletion.status = "RETRY_QUEUED";
+        unverifiedWinnerPayoutFound = true;
+        changed = true;
+      }
+    }
+    if (unverifiedWinnerPayoutFound) {
+      hackathon.sponsorEscrowStatus = "PAYOUT_HELD";
+      hackathon.winnersPaidAt = null;
+      changed = true;
     }
   }
 
