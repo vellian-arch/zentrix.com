@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { Pool } from "pg";
+import nodemailer from "nodemailer";
 import { createServer as createViteServer } from "vite";
 import type {
   ApplicationStatus,
@@ -199,11 +200,20 @@ function saveAuthSecrets(secrets: AuthSecretsStore): Promise<void> {
   });
   return authWriteQueue;
 }
+function getSmtpConfiguration() {
+  const host = process.env.SES_SMTP_HOST?.trim();
+  const port = Number(process.env.SES_SMTP_PORT?.trim() || "587");
+  const user = process.env.SES_SMTP_USER?.trim();
+  const pass = process.env.SES_SMTP_PASSWORD?.trim();
+  const from = process.env.EMAIL_FROM?.trim();
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !pass || !from) {
+    return null;
+  }
+  return { host, port, user, pass, from };
+}
+
 function isTransactionalEmailConfigured(): boolean {
-  return Boolean(
-    process.env.RESEND_API_KEY?.trim() &&
-      process.env.EMAIL_FROM?.trim()
-  );
+  return getSmtpConfiguration() !== null;
 }
 
 async function sendTransactionalEmail(input: {
@@ -212,34 +222,35 @@ async function sendTransactionalEmail(input: {
   text: string;
   html: string;
 }): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.EMAIL_FROM?.trim();
-  if (!apiKey || !from) {
-    throw new Error("Transactional email is not configured. Set RESEND_API_KEY and EMAIL_FROM.");
+  const smtp = getSmtpConfiguration();
+  if (!smtp) {
+    throw new Error(
+      "Transactional email is not configured. Set SES_SMTP_HOST, SES_SMTP_PORT, SES_SMTP_USER, SES_SMTP_PASSWORD, and EMAIL_FROM."
+    );
   }
-  const endpoint =
-    process.env.RESEND_API_BASE_URL?.trim() || "https://api.resend.com/emails";
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from,
-      to: [input.to],
-      subject: input.subject,
-      text: input.text,
-      html: input.html,
-      ...(process.env.EMAIL_REPLY_TO?.trim()
-        ? { reply_to: process.env.EMAIL_REPLY_TO.trim() }
-        : {}),
-    }),
+
+  const transporter = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.port === 465,
+    requireTLS: smtp.port === 587,
+    auth: { user: smtp.user, pass: smtp.pass },
+    tls: { minVersion: "TLSv1.2" },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
   });
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500);
-    throw new Error(`Transactional email provider returned ${response.status}: ${detail}`);
-  }
+
+  await transporter.sendMail({
+    from: smtp.from,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    html: input.html,
+    ...(process.env.EMAIL_REPLY_TO?.trim()
+      ? { replyTo: process.env.EMAIL_REPLY_TO.trim() }
+      : {}),
+  });
 }
 
 function escapeEmailHtml(value: string): string {
