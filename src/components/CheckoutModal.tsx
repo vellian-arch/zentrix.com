@@ -75,7 +75,7 @@ export default function CheckoutModal({
 
   async function handleSubmit() {
     if (showSandboxCardInput && !/^\d{4}$/.test(cardLast4)) {
-      setError("Enter the 4 numeric digits of your funding card.");
+      setError("Enter the last four digits for the Stripe test card.");
       return;
     }
     setBusy(true);
@@ -173,7 +173,7 @@ export default function CheckoutModal({
         <div className="flex items-start justify-between gap-4 border-b border-[#DCE5F5] pb-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B83D0D]">
-              ZENTRIX Secure Payment · {gatewayMode}
+              {stage === "UPFRONT_40" ? "ZENTRIX Commission Checkout" : "ZENTRIX Completion Payment Checkout"} · {gatewayMode}
             </p>
             <h2
               id="checkout-modal-title"
@@ -239,7 +239,7 @@ export default function CheckoutModal({
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#59617F]">Reconciled Fee</span>
+                  <span className="text-[#59617F]">Processing Fee (covered by ZENTRIX)</span>
                   <p className="font-mono font-bold tabular-nums text-[#1C2459]">
                     ${estFee.toLocaleString()} {agreement.currency}
                   </p>
@@ -317,13 +317,13 @@ export default function CheckoutModal({
                 <span className="font-semibold text-[#1C2459]">{agreement.freelancerName}</span>
               </div>
               <div className="flex justify-between border-t border-[#DCE5F5] pt-2">
-                <span className="text-[#59617F]">Processor Fee ({provider})</span>
+                <span className="text-[#59617F]">Processing Fee (covered by ZENTRIX)</span>
                 <span className="font-mono tabular-nums text-[#59617F]">
                   ${estFee.toLocaleString()} {agreement.currency}
                 </span>
               </div>
               <div className="flex justify-between border-t border-[#DCE5F5] pt-2 text-sm">
-                <span className="font-semibold text-[#1C2459]">Total Milestone Charge</span>
+                <span className="font-semibold text-[#1C2459]">Amount paid by client</span>
                 <span className="font-mono font-bold tabular-nums text-[#1C2459]">
                   ${amount.toLocaleString()} {agreement.currency}
                 </span>
@@ -405,7 +405,7 @@ export default function CheckoutModal({
                   htmlFor="stripe-card-last4"
                   className="block text-xs font-semibold text-[#1C2459]"
                 >
-                  Sandbox Funding Instrument (Card ending)
+                  Stripe test card (last four digits)
                 </label>
                 <input
                   id="stripe-card-last4"
