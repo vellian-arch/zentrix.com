@@ -173,11 +173,6 @@ export default function HackathonEscrowPanel({
     try {
       await confirmGatewayPayment({
         provider: pendingFundingCheckout.provider,
-        sessionId:
-          pendingFundingCheckout.provider === "STRIPE" ||
-          pendingFundingCheckout.provider === "PAYONEER"
-            ? pendingFundingCheckout.referenceId
-            : undefined,
         orderId:
           pendingFundingCheckout.provider === "PAYPAL"
             ? pendingFundingCheckout.referenceId
@@ -202,11 +197,6 @@ export default function HackathonEscrowPanel({
       try {
         await confirmGatewayPayment({
           provider: pendingFundingCheckout.provider,
-          sessionId:
-            pendingFundingCheckout.provider === "STRIPE" ||
-            pendingFundingCheckout.provider === "PAYONEER"
-              ? pendingFundingCheckout.referenceId
-              : undefined,
           orderId:
             pendingFundingCheckout.provider === "PAYPAL"
               ? pendingFundingCheckout.referenceId
