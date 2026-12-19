@@ -18,7 +18,7 @@ export default function CheckoutModal({
   onConfirmPay,
 }: CheckoutModalProps) {
   const { data, confirmGatewayPayment } = useMarketplace();
-  const [provider, setProvider] = useState<PaymentProvider>("STRIPE");
+  const [provider, setProvider] = useState<PaymentProvider>("PAYPAL");
   const [cardLast4, setCardLast4] = useState("4242");
   const [busy, setBusy] = useState(false);
   const [settledRef, setSettledRef] = useState("");
@@ -66,12 +66,7 @@ export default function CheckoutModal({
 
   const amount =
     stage === "UPFRONT_40" ? agreement.upfrontAmount : agreement.completionAmount;
-  const estFee =
-    provider === "STRIPE"
-      ? Math.round(amount * 0.029 + 0.3)
-      : provider === "PAYONEER"
-        ? Math.round(amount * 0.03 + 0.35)
-        : Math.round(amount * 0.034 + 0.49);
+  const estFee = Math.round(amount * 0.034 + 0.49);
 
   async function handleSubmit() {
     if (showSandboxCardInput && !/^\d{4}$/.test(cardLast4)) {
@@ -332,70 +327,15 @@ export default function CheckoutModal({
 
             <div className="mt-5">
               <p className="text-xs font-semibold text-[#1C2459]">Payment Rail</p>
-              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("STRIPE");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "STRIPE"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">Stripe</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.stripeConfigured
-                      ? "Live Checkout Ready"
-                      : isProviderSettingLive("STRIPE")
-                        ? "Needs Stripe Secret"
-                        : "Sandbox Card / ACH"}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("PAYPAL");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "PAYPAL"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">PayPal</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.paypalConfigured
-                      ? "Live Orders Ready"
-                      : isProviderSettingLive("PAYPAL")
-                        ? "Needs PayPal Secrets"
-                        : "Sandbox Capture"}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProvider("PAYONEER");
-                    setError("");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left transition-colors ${
-                    provider === "PAYONEER"
-                      ? "border-[#6757C8] bg-[#EAF6FF]/70"
-                      : "border-[#DCE5F5] bg-white hover:border-[#6757C8]/50"
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#1C2459]">Payoneer</p>
-                  <p className="mt-0.5 text-xs text-[#59617F]">
-                    {gatewayStatus?.payoneerConfigured
-                      ? "Live API Ready"
-                      : isProviderSettingLive("PAYONEER")
-                        ? "Needs Payoneer Secrets"
-                        : "Sandbox Global"}
-                  </p>
-                </button>
+              <div className="mt-2 rounded-xl border border-[#6757C8] bg-[#EAF6FF]/70 p-3.5">
+                <p className="text-sm font-bold text-[#1C2459]">PayPal</p>
+                <p className="mt-0.5 text-xs text-[#59617F]">
+                  {gatewayStatus?.paypalConfigured
+                    ? "Customer checkout ready"
+                    : isProviderSettingLive("PAYPAL")
+                      ? "Awaiting PayPal credentials"
+                      : "PayPal sandbox"}
+                </p>
               </div>
             </div>
 
