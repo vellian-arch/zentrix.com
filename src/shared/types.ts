@@ -240,14 +240,13 @@ export interface ProjectAgreement {
 export interface PayoutAccount {
   id: string;
   userId: string;
-  provider: PaymentProvider;
+  provider: "PAYONEER";
   status: "ENABLED" | "PENDING";
   recipientLabel: string;
   country: string;
   currency: string;
   payoutsEnabled: boolean;
   connectedAt: string;
-  paypalEmail?: string;
   payoneerPayeeId?: string;
   payoneerEmail?: string;
 }
