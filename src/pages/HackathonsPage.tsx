@@ -104,7 +104,7 @@ export default function HackathonsPage() {
               Compete on real engineering challenges
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-[#59617F]">
-              Sponsors fund prize pools directly into ZENTRIX escrow via Stripe or PayPal. After submissions are scored against weighted judging criteria, ZENTRIX automatically transfers awards to winning teams.
+              Sponsors fund prize pools through PayPal. After submissions are scored against weighted judging criteria, ZENTRIX dispatches winner awards through Payoneer, subject to verified payout confirmation.
             </p>
             {notice && (
               <p className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[#DCE5F5] bg-[#EAF6FF] px-4 py-2 text-xs font-semibold text-[#1C2459]">
