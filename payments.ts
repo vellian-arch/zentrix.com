@@ -159,6 +159,31 @@ async function authenticatePayPal(
   throw new Error(lastError);
 }
 
+export async function getPayPalOrderCustomId(params: {
+  orderId: string;
+  settingMode?: "SANDBOX" | "LIVE";
+}): Promise<string> {
+  const orderId = params.orderId.trim();
+  if (!orderId) {
+    throw new Error("A PayPal order ID is required to resolve checkout metadata.");
+  }
+
+  const { token, baseUrl } = await authenticatePayPal(params.settingMode);
+  const response = await fetch(
+    `${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const order = (await response.json()) as {
+    message?: string;
+    purchase_units?: { custom_id?: string }[];
+  };
+  if (!response.ok) {
+    throw new Error(order.message || "Could not retrieve PayPal order details.");
+  }
+
+  return String(order.purchase_units?.find((unit) => unit.custom_id)?.custom_id || "");
+}
+
 export async function createPayPalOrder(params: {
   amountUsd: number;
   currency: string;
