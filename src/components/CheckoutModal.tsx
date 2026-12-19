@@ -19,7 +19,6 @@ export default function CheckoutModal({
 }: CheckoutModalProps) {
   const { data, confirmGatewayPayment } = useMarketplace();
   const [provider, setProvider] = useState<PaymentProvider>("PAYPAL");
-  const [cardLast4, setCardLast4] = useState("4242");
   const [busy, setBusy] = useState(false);
   const [settledRef, setSettledRef] = useState("");
   const [pendingCheckout, setPendingCheckout] = useState<{
@@ -32,34 +31,11 @@ export default function CheckoutModal({
   const settings = data?.platformSettings;
   const gatewayStatus = data?.gatewayStatus;
 
-  const isProviderConfigured = (p: PaymentProvider) =>
-    p === "STRIPE"
-      ? Boolean(gatewayStatus?.stripeConfigured)
-      : p === "PAYONEER"
-        ? Boolean(gatewayStatus?.payoneerConfigured)
-        : Boolean(gatewayStatus?.paypalConfigured);
-
-  const isProviderSettingLive = (p: PaymentProvider) =>
-    p === "STRIPE"
-      ? (settings?.stripeMode ?? "LIVE") === "LIVE"
-      : p === "PAYONEER"
-        ? (settings?.payoneerMode ?? "LIVE") === "LIVE"
-        : (settings?.paypalMode ?? "LIVE") === "LIVE";
-
-  const isLiveProvider = isProviderConfigured(provider);
-  const settingLive = isProviderSettingLive(provider);
+  const isLiveProvider = Boolean(gatewayStatus?.paypalConfigured);
+  const settingLive = (settings?.paypalMode ?? "LIVE") === "LIVE";
   const missingLiveSecrets = settingLive && !isLiveProvider;
-  const showSandboxCardInput =
-    provider === "STRIPE" && !isLiveProvider && !settingLive;
-
   const gatewayMode = isLiveProvider
-    ? `LIVE GATEWAY (${
-        provider === "STRIPE"
-          ? (gatewayStatus?.stripeEnvironment ?? "live").toUpperCase()
-          : provider === "PAYONEER"
-            ? gatewayStatus?.payoneerEnvironment?.toUpperCase() ?? "LIVE"
-            : gatewayStatus?.paypalEnvironment?.toUpperCase() ?? "LIVE"
-      })`
+    ? `LIVE GATEWAY (${gatewayStatus?.paypalEnvironment?.toUpperCase() ?? "LIVE"})`
     : settingLive
       ? "LIVE · AWAITING SECRETS"
       : "SANDBOX";
@@ -86,7 +62,7 @@ export default function CheckoutModal({
       } else {
         setSettledRef(
           res?.referenceId ||
-            `${provider === "STRIPE" ? "cs_test" : provider === "PAYONEER" ? "PAYO" : "PAYPAL"}_${agreement.id.slice(-6).toUpperCase()}`
+            `PAYPAL_${agreement.id.slice(-6).toUpperCase()}`
         );
       }
     } catch (err) {
@@ -104,7 +80,7 @@ export default function CheckoutModal({
       const result = await confirmGatewayPayment({
         provider: pendingCheckout.provider,
         sessionId:
-          pendingCheckout.provider === "STRIPE" || pendingCheckout.provider === "PAYONEER"
+          pendingCheckout.provider === "PAYONEER"
             ? pendingCheckout.referenceId
             : undefined,
         orderId:
@@ -339,35 +315,11 @@ export default function CheckoutModal({
               </div>
             </div>
 
-            {showSandboxCardInput && (
-              <div className="mt-4">
-                <label
-                  htmlFor="stripe-card-last4"
-                  className="block text-xs font-semibold text-[#1C2459]"
-                >
-                  Stripe test card (last four digits)
-                </label>
-                <input
-                  id="stripe-card-last4"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-[#DCE5F5] px-3 font-mono text-sm tabular-nums text-[#1C2459]"
-                />
-              </div>
-            )}
-
             {missingLiveSecrets && (
               <div className="mt-4 rounded-xl border border-[#FF7138]/40 bg-[#FF7138]/10 p-3.5 text-xs text-[#1C2459]">
                 <p className="font-bold">Live server credentials required for {provider}</p>
                 <p className="mt-1 text-[#59617F]">
-                  {provider === "STRIPE"
-                    ? "Add STRIPE_SECRET_KEY (and STRIPE_WEBHOOK_SECRET) in AI Studio Secrets to launch live Stripe Checkout."
-                    : provider === "PAYPAL"
-                      ? "Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET (plus PAYPAL_WEBHOOK_ID) in AI Studio Secrets to launch live PayPal Checkout."
-                      : "Add PAYONEER_CLIENT_ID, PAYONEER_CLIENT_SECRET, and PAYONEER_PROGRAM_ID in AI Studio Secrets to launch live Payoneer Checkout."}
+                  Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET (plus PAYPAL_WEBHOOK_ID) in server environment variables to enable live PayPal Checkout.
                 </p>
               </div>
             )}
