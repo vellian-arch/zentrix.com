@@ -96,7 +96,6 @@ export default function CheckoutModal({
       try {
         const result = await confirmGatewayPayment({
           provider: pendingCheckout.provider,
-          sessionId:
           orderId:
             pendingCheckout.provider === "PAYPAL"
               ? pendingCheckout.referenceId
