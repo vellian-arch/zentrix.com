@@ -19,6 +19,10 @@ export function isPayPalConfigured(): boolean {
   return Boolean(envTrim("PAYPAL_CLIENT_ID") && envTrim("PAYPAL_CLIENT_SECRET"));
 }
 
+export function isPayPalWebhookConfigured(): boolean {
+  return Boolean(isPayPalConfigured() && envTrim("PAYPAL_WEBHOOK_ID"));
+}
+
 let cachedPayPalEnv: { credsHash: string; env: "sandbox" | "live" } | null = null;
 
 function currentPayPalCredsHash(): string {
@@ -77,7 +81,7 @@ export function getPaymentGatewayStatus(
     stripeWebhookConfigured: isStripeWebhookConfigured(),
     stripeEnvironment: resolveStripeEnv(stripeSettingMode),
     paypalConfigured: isPayPalConfigured(),
-    paypalWebhookConfigured: Boolean(isPayPalConfigured() && envTrim("PAYPAL_WEBHOOK_ID")),
+    paypalWebhookConfigured: isPayPalWebhookConfigured(),
     paypalEnvironment: resolvePayPalEnv(paypalSettingMode),
     payoneerConfigured: isPayoneerConfigured(),
     payoneerWebhookConfigured: isPayoneerWebhookConfigured(),
