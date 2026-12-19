@@ -2629,6 +2629,7 @@ async function executeHackathonWinnerPayouts(
               entryId: winner.id,
               placement: String(winner.placement ?? 1),
             },
+            idempotencyKey: `zentrix-${hack.id}-${winner.id}`,
           });
           payoutRef = transfer.transferId;
         } else if (state.platformSettings.stripeMode === "LIVE") {
