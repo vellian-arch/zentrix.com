@@ -99,7 +99,6 @@ export default function FreelancerWorkspace() {
 
   useEffect(() => {
     if (currentUser?.email) {
-      setPaypalEmail((prev) => prev || currentUser.email);
       setPayoneerEmail((prev) => prev || currentUser.email);
     }
   }, [currentUser?.email]);
