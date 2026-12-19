@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   validate:
-    name: Type check and production build
+    name: PostgreSQL integration and production build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -43,11 +43,5 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: TypeScript validation
-        run: npm run lint
-
-      - name: API smoke tests
-        run: npm test
-
-      - name: Production build
+      - name: Type check, PostgreSQL API smoke tests and production build
         run: npm run build
