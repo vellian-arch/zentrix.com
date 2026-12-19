@@ -2803,8 +2803,14 @@ function sanitizeAgreementForViewer(
 ): ProjectAgreement {
   if (viewerRole === "ADMIN") return agr;
 
+  const {
+    payoutReference: _payoutReference,
+    payoutAttemptReference: _payoutAttemptReference,
+    payoutAttempt: _payoutAttempt,
+    ...safeAgreement
+  } = agr;
   const sanitized: ProjectAgreement = {
-    ...agr,
+    ...safeAgreement,
     platformCommissionPercentage: 0,
     platformCommissionAmount: 0,
     freelancerPercentage: 0,
@@ -4631,7 +4637,9 @@ async function startServer() {
           const order = await createPayPalOrder({
             amountUsd: installment.amount,
             currency: agr.currency,
-            description: `ZENTRIX Escrow: ${agr.jobTitle}`,
+            description: stage === "UPFRONT_40"
+              ? `ZENTRIX 40% platform commission: ${agr.jobTitle}`
+              : `Freelancer 60% completion payment after approved delivery: ${agr.jobTitle}`,
             customId: `agr:${agr.id}:${stage}`,
             returnUrl: `${baseUrl}${safeReturn}${sep}payment=success&provider=PAYPAL`,
             cancelUrl: `${baseUrl}${safeReturn}${sep}payment=cancelled&provider=PAYPAL`,
