@@ -11,6 +11,17 @@ import type {
   UserRole,
 } from "../shared/types";
 
+function trackAnalyticsEvent(
+  eventName: string,
+  parameters: Record<string, string | number | boolean> = {}
+): void {
+  if (typeof window === "undefined") return;
+  const analyticsWindow = window as Window & {
+    gtag?: (...args: unknown[]) => void;
+  };
+  analyticsWindow.gtag?.("event", eventName, parameters);
+}
+
 interface BootstrapResponse extends StoreState {
   authenticated: boolean;
   currentUser: UserAccount | null;
@@ -314,6 +325,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     });
     tokenRef.current = res.token ?? null;
     await refresh();
+    trackAnalyticsEvent("login", { method: "email", user_role: res.user.role });
     return res.user;
   };
 
@@ -383,6 +395,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     });
     tokenRef.current = res.token ?? null;
     await refresh();
+    trackAnalyticsEvent("sign_up", { method: "email", user_role: res.user.role });
     return {
       user: res.user,
       emailVerificationSent: res.verificationEmailSent === true,
@@ -410,6 +423,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       method: "POST",
       body: JSON.stringify(payload),
     });
+    trackAnalyticsEvent("application_submitted", { user_role: "FREELANCER" });
     await refresh();
   };
 
@@ -417,6 +431,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const res = await authedJson<{ job: JobListing }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify(payload),
+    });
+    trackAnalyticsEvent("project_published", {
+      user_role: res.job.ownerType === "COMPANY" ? "COMPANY" : "INDIVIDUAL_CLIENT",
+      discipline: res.job.discipline,
     });
     await refresh();
     return res.job;
@@ -435,6 +453,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       method: "PATCH",
       body: JSON.stringify({ status }),
     });
+    if (status === "ACCEPTED") {
+      trackAnalyticsEvent("freelancer_hired", { user_role: "COMPANY_OR_CLIENT" });
+    }
     await refresh();
   };
 
