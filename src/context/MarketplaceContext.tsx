@@ -454,7 +454,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       body: JSON.stringify({ status }),
     });
     if (status === "ACCEPTED") {
-      trackAnalyticsEvent("freelancer_hired", { user_role: "COMPANY_OR_CLIENT" });
+      trackAnalyticsEvent("freelancer_hired", { user_role: data?.currentUser?.role ?? "UNKNOWN" });
     }
     await refresh();
   };
