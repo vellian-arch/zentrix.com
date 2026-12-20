@@ -6208,6 +6208,55 @@ async function startServer() {
     res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
   });
 
+  // Public SEO endpoints must be registered before the SPA fallback below.
+  const canonicalSiteUrl = "https://zentrixopportunities.com";
+  const publicSitemapPaths = [
+    "/",
+    "/jobs",
+    "/companies",
+    "/repositories",
+    "/hackathons",
+    "/about",
+    "/privacy",
+    "/terms",
+  ];
+
+  app.get("/sitemap.xml", (_req, res) => {
+    const urls = publicSitemapPaths
+      .map((route) => `    <url><loc>${canonicalSiteUrl}${route}</loc></url>`)
+      .join("\\n");
+    const sitemap = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      urls,
+      "</urlset>",
+    ].join("\\n");
+
+    res
+      .status(200)
+      .type("application/xml")
+      .set("Cache-Control", "public, max-age=3600")
+      .send(sitemap);
+  });
+
+  app.get("/robots.txt", (_req, res) => {
+    res
+      .status(200)
+      .type("text/plain")
+      .set("Cache-Control", "public, max-age=3600")
+      .send([
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /dashboard",
+        "Disallow: /company",
+        "Disallow: /individual-client",
+        "Disallow: /admin",
+        "Disallow: /settings",
+        `Sitemap: ${canonicalSiteUrl}/sitemap.xml`,
+        "",
+      ].join("\\n"));
+  });
+
   if (process.env.NODE_ENV !== "production") {
     app.use(
       "/src/assets/images",
