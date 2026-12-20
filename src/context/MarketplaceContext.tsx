@@ -111,6 +111,7 @@ interface MarketplaceContextValue {
     payload: { rating: number; projectTitle: string; comment: string }
   ) => Promise<void>;
   starPortfolioItem: (itemId: string) => Promise<void>;
+  setPortfolioVisibility: (itemId: string, publiclyVisible: boolean) => Promise<void>;
   setOrgVerification: (
     orgId: string,
     verificationStatus: "VERIFIED" | "PENDING" | "REVOKED"
@@ -630,6 +631,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     await refresh();
   };
 
+  const setPortfolioVisibility = async (itemId: string, publiclyVisible: boolean) => {
+    await authedJson(`/api/admin/portfolio/${encodeURIComponent(itemId)}/visibility`, {
+      method: "PATCH",
+      body: JSON.stringify({ publiclyVisible }),
+    });
+    await refresh();
+  };
+
   const setOrgVerification = async (
     orgId: string,
     verificationStatus: "VERIFIED" | "PENDING" | "REVOKED"
@@ -846,6 +855,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         verifyEmail,
         addCompanyReview,
         starPortfolioItem,
+        setPortfolioVisibility,
         setOrgVerification,
         setSkillVerified,
         setUserStatus,
