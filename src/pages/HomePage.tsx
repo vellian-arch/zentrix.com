@@ -17,30 +17,21 @@ const DISCIPLINES = [
 
 const BUDGET_PRESETS = [5000, 10000, 20000];
 
-const COMMUNITY_VOICES = [
+const PLATFORM_HIGHLIGHTS = [
   {
-    name: "Marcus Lindqvist",
-    role: "VP of Engineering · Nordkapp Systems",
-    avatar: "/src/assets/images/avatar_marcus_lead_1797449893226.jpg",
-    quote:
-      "Confirming fixed scopes with 40% kickoff and 60% completion milestones cut our external contractor onboarding from three weeks to two days.",
-    metric: "6h avg response",
+    title: "Clear project agreements",
+    description:
+      "Confirm the project scope, delivery deadline, and 40% kickoff / 60% completion schedule before work begins.",
   },
   {
-    name: "Elena Vance",
-    role: "Principal Systems Engineer · Freelancer",
-    avatar: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
-    quote:
-      "Every delivery version is logged against the scope before final approval, and approved freelancer payouts are sent through Payoneer after the client approves completed work.",
-    metric: "100% milestone clarity",
+    title: "Portfolio-led discovery",
+    description:
+      "Explore developer projects, technical skills, and published work when evaluating potential collaborators.",
   },
   {
-    name: "Priya Nair",
-    role: "Founder · Verve Analytics",
-    avatar: "/src/assets/images/avatar_priya_founder_1797449894635.jpg",
-    quote:
-      "Inspecting verified repositories and past reviews upfront let us commission an embedded analytics build with zero agency overhead.",
-    metric: "18-day delivery cycle",
+    title: "Reviewed project delivery",
+    description:
+      "Keep versioned submissions, revision requests, and client approval together in the project workflow.",
   },
 ];
 
@@ -52,11 +43,12 @@ export default function HomePage() {
 
   const allJobs = data?.jobs ?? [];
   const publishedJobs = allJobs.filter((j) => j.status === "PUBLISHED").slice(0, 3);
-  const companies = data?.companies ?? [];
+  const companies = (data?.companies ?? []).filter(
+    (company) => company.verified && company.verificationStatus === "VERIFIED"
+  );
   const featuredCompanies = companies.slice(0, 3);
-  const agreements = data?.agreements ?? [];
   const portfolio = data?.publicPortfolio ?? data?.freelancerProfile.portfolio ?? [];
-  const featuredRepo = portfolio[0];
+  const featuredRepo = portfolio.find((item) => item.featured === true);
 
   const kickoffAmount = Math.round(sampleBudget * 0.4);
   const completionAmount = sampleBudget - kickoffAmount;
@@ -76,7 +68,7 @@ export default function HomePage() {
             <div className="flex items-center gap-3">
               <span className="zentrix-spectrum-bar inline-block w-8 rounded-full" aria-hidden="true" />
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#5143AE]">
-                Technology Talent &amp; Escrow Marketplace
+                Global Technology Talent Marketplace
               </p>
             </div>
             <h1
@@ -92,7 +84,7 @@ export default function HomePage() {
               <span className="text-[#D9480F]">good work happen.</span>
             </h1>
             <p className="mt-6 max-w-xl text-base leading-7 text-[#475073]">
-              ZENTRIX unites independent engineers, verified technology companies, and individual founders through production portfolios, two-party contracts, and PayPal customer collections and Payoneer freelancer payouts.
+              ZENTRIX connects independent technology professionals, verified companies, and individual clients through public portfolios, clear project agreements, PayPal customer payments, and Payoneer payout processing.
             </p>
 
             <form
@@ -136,7 +128,7 @@ export default function HomePage() {
             <div className="zentrix-spectrum-bar h-1 w-full" aria-hidden="true" />
             <div className="relative h-64 sm:h-72 lg:min-h-[280px] lg:flex-1">
               <SafeImage
-                src="/src/assets/images/hero_zentrix_atelier_1797449892102.jpg"
+                src="/src/assets/images/hero_zentrix_atelier_1797449892102.webp"
                 alt="Software architects collaborating on distributed systems inside a sunlit studio"
                 className="h-full w-full object-cover"
                 fallbackTitle="ZENTRIX Technology Studio"
@@ -229,13 +221,9 @@ export default function HomePage() {
             </p>
           </div>
           <div className="py-5 sm:px-6">
-            <p className="text-xs font-medium text-[#59617F]">Active Escrow Volume</p>
+            <p className="text-xs font-medium text-[#59617F]">Project Payment Milestones</p>
             <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#5143AE]">
-              $
-              {(
-                data?.publicEscrowVolume ??
-                agreements.reduce((sum, a) => sum + a.totalAmount, 0)
-              ).toLocaleString()}
+              40% / 60%
             </p>
           </div>
           <div className="py-5 pl-4 sm:pl-6">
@@ -278,11 +266,11 @@ export default function HomePage() {
               className="mt-2 font-display text-3xl font-bold tracking-tight text-[#1C2459] sm:text-4xl"
               style={{ textWrap: "balance" }}
             >
-              One synchronized system for every participant.
+              One connected workflow for every participant.
             </h2>
           </div>
           <p className="max-w-md text-sm leading-6 text-[#59617F]">
-            Every proposal, confirmation, delivery review, checkout, and milestone payout syncs live across participants.
+            Track proposals, agreement confirmations, delivery reviews, and payment milestones in the relevant participant workspaces.
           </p>
         </div>
 
@@ -499,41 +487,32 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Attributable Marketplace Voices */}
+      {/* Platform capabilities, not unattributed testimonials */}
       <section className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 lg:px-12">
         <div className="max-w-2xl">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#B83D0D]">
-            Verified Participants
+            The ZENTRIX Approach
           </p>
           <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#1C2459] sm:text-3xl">
-            Trusted by engineers, founders, and hiring leads.
+            Built around clarity at every stage.
           </h2>
+          <p className="mt-3 text-sm leading-6 text-[#59617F]">
+            Explore the tools that help clients and independent technology professionals work together with clear expectations.
+          </p>
         </div>
 
         <div className="mt-8 grid gap-6 md:grid-cols-3">
-          {COMMUNITY_VOICES.map((voice) => (
+          {PLATFORM_HIGHLIGHTS.map((highlight) => (
             <article
-              key={voice.name}
-              className="flex flex-col justify-between rounded-2xl border border-[#DCE5F5] bg-white p-6"
+              key={highlight.title}
+              className="rounded-2xl border border-[#DCE5F5] bg-white p-6"
             >
-              <div>
-                <div className="flex items-center gap-3.5">
-                  <SafeImage
-                    src={voice.avatar}
-                    alt={voice.name}
-                    className="h-12 w-12 rounded-full border border-[#DCE5F5] object-cover"
-                  />
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#1C2459]">
-                      {voice.name}
-                    </h3>
-                    <p className="text-xs text-[#59617F]">{voice.role}</p>
-                  </div>
-                </div>
-                <p className="mt-4 text-sm leading-6 text-[#59617F]">"{voice.quote}"</p>
-              </div>
-              <p className="mt-5 border-t border-[#DCE5F5] pt-3 font-mono text-xs font-semibold tabular-nums text-[#6757C8]">
-                {voice.metric}
+              <CheckCircle2 className="h-5 w-5 text-[#6757C8]" aria-hidden="true" />
+              <h3 className="mt-4 font-display text-base font-bold text-[#1C2459]">
+                {highlight.title}
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-[#59617F]">
+                {highlight.description}
               </p>
             </article>
           ))}
@@ -554,7 +533,7 @@ export default function HomePage() {
               Good work needs clear expectations.
             </h2>
             <p className="mt-3 text-sm leading-7 text-white/85">
-              ZENTRIX keeps every step visible—from proposal acceptance and two-party agreement confirmation to versioned delivery and automatic payout release.
+              ZENTRIX records each stage—from proposal acceptance and two-party agreement confirmation to versioned delivery, client approval, and payment processing.
             </p>
           </div>
 
@@ -580,7 +559,7 @@ export default function HomePage() {
                 03. Deliver
               </h3>
               <p className="mt-2.5 text-sm leading-6 text-white/80">
-                Submit versioned deliverables for client inspection before releasing approved completion funds to freelancers through Payoneer.
+                Submit versioned deliverables for client review. After approval, the remaining client payment and eligible freelancer payout are processed through the configured providers, subject to their confirmation.
               </p>
             </div>
           </div>
@@ -600,7 +579,7 @@ export default function HomePage() {
                 Bring your next build into focus.
               </h2>
               <p className="mt-3 text-sm leading-6 text-[#59617F]">
-                Explore active developer portfolios and hackathons, or create your account to launch live projects, milestone checkouts, and automated payouts.
+                Explore developer portfolios and hackathons, or create an account to publish projects, agree on payment milestones, and manage delivery and payout processing.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">

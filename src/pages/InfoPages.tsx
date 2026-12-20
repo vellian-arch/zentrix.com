@@ -31,7 +31,7 @@ export function AboutPage() {
               40% / 60% Milestone Schedule
             </h2>
             <p className="mt-2 text-sm leading-6 text-[#59617F]">
-              Clients fund 40% upfront upon agreement confirmation so engineering begins with commitment, and release the remaining 60% after inspecting and approving the submitted deliverable.
+              Clients pay the 40% kickoff installment to ZENTRIX when the agreement is confirmed. After the completed deliverable is submitted and approved, the client is asked to pay the remaining 60% completion installment.
             </p>
           </div>
           <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
@@ -98,7 +98,7 @@ export function TermsPage() {
             All engagements initiated on ZENTRIX require explicit confirmation of scope, total contract amount, and delivery deadline by both the hiring party and the freelancer prior to installment checkout.
           </p>
           <p>
-            Each agreement defines clear project deliverables, 40% kickoff / 60% completion milestones, and automated settlement: clients pay ZENTRIX's 40% platform commission at kickoff through PayPal, then fund the remaining 60% after approving the completed deliverable. The freelancer's 60% is paid through Payoneer only after verified approval and payout confirmation.
+            Each agreement defines the project deliverables, deadline, and 40% kickoff / 60% completion payment schedule. Clients pay the 40% kickoff installment to ZENTRIX through PayPal. After the completed deliverable is approved, the client is asked to pay the remaining 60% completion installment. Eligible freelancer payouts are processed through Payoneer after the required approval and provider confirmation. Payment availability, verification, and processing are subject to the applicable provider's requirements.
           </p>
           <p>
             Participants agree to provide accurate identity, organization, and deliverable information and to resolve scope revisions through the recorded submission review workflow.

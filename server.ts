@@ -2950,7 +2950,8 @@ function sanitizeStateForViewer(
     (sum, a) => sum + a.totalAmount,
     0
   );
-  const publicPortfolio = getAllPortfolioItems(state);
+  const allPortfolio = getAllPortfolioItems(state);
+  const publicPortfolio = allPortfolio.filter((item) => item.publiclyVisible !== false);
 
   const gatewayStatus = getPaymentGatewayStatus(
     state.platformSettings.paypalMode,
@@ -2996,7 +2997,7 @@ function sanitizeStateForViewer(
     } = state;
     return {
       ...rest,
-      publicPortfolio,
+      publicPortfolio: allPortfolio,
       publicEscrowVolume,
       gatewayStatus,
       hackathons: state.hackathons.map((hack) =>
@@ -3045,7 +3046,9 @@ function sanitizeStateForViewer(
         identityVerified: profile.identityVerified,
         avatarUrl: freelancerUser?.avatarUrl,
         skills: profile.skills ?? [],
-        portfolio: profile.portfolio ?? [],
+        portfolio: (profile.portfolio ?? []).filter(
+          (item) => item.publiclyVisible !== false
+        ),
       };
     }
   }
@@ -5673,6 +5676,24 @@ async function startServer() {
       return;
     }
     item.stars += 1;
+    await saveStore(state);
+    res.json({ item });
+  });
+
+  app.patch("/api/admin/portfolio/:itemId/visibility", async (req, res) => {
+    const state = loadStore();
+    const admin = requireRole(req, res, state, ["ADMIN"]);
+    if (!admin) return;
+    const item = findPortfolioItem(state, req.params.itemId);
+    if (!item) {
+      res.status(404).json({ message: "Repository not found" });
+      return;
+    }
+    if (typeof req.body?.publiclyVisible !== "boolean") {
+      res.status(400).json({ message: "publiclyVisible must be a boolean." });
+      return;
+    }
+    item.publiclyVisible = req.body.publiclyVisible;
     await saveStore(state);
     res.json({ item });
   });

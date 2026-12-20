@@ -24,6 +24,7 @@ export default function AdminWorkspace() {
     resolveDispute,
     updatePlatformSettings,
     setOrgVerification,
+    setPortfolioVisibility,
     setSkillVerified,
     setUserStatus,
     updateJobStatus,
@@ -1046,6 +1047,53 @@ export default function AdminWorkspace() {
                   </select>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Portfolio Moderation */}
+          <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
+            <h2 className="font-display text-lg font-bold text-[#1C2459]">
+              Public Portfolio Moderation
+            </h2>
+            <p className="mt-2 text-xs leading-5 text-[#59617F]">
+              Hide test or unsuitable portfolio entries from public discovery without deleting them. Owners and administrators retain access.
+            </p>
+            <div className="mt-4 divide-y divide-[#DCE5F5]">
+              {(data?.publicPortfolio ?? []).map((item) => {
+                const isPublic = item.publiclyVisible !== false;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 py-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#1C2459]">
+                        {item.title}
+                      </p>
+                      <p className="truncate text-[#59617F]">
+                        {item.authorName} · {isPublic ? "Public" : "Hidden"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAdminAction(
+                          () => setPortfolioVisibility(item.id, !isPublic),
+                          `${item.title} ${isPublic ? "hidden from" : "restored to"} public discovery.`,
+                          "Could not update portfolio visibility"
+                        )
+                      }
+                      className="shrink-0 rounded-lg border border-[#DCE5F5] px-3 py-1.5 font-semibold text-[#1C2459] disabled:opacity-50"
+                    >
+                      {isPublic ? "Hide" : "Publish"}
+                    </button>
+                  </div>
+                );
+              })}
+              {(data?.publicPortfolio ?? []).length === 0 && (
+                <p className="py-4 text-xs text-[#59617F]">No portfolio entries to moderate.</p>
+              )}
             </div>
           </div>
         </div>
