@@ -280,6 +280,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   }, [refresh]);
 
   useEffect(() => {
+    if (!data?.authenticated || typeof window === "undefined") return;
+    const sendPresence = () => {
+      void apiJson("/api/auth/presence", { method: "POST" }, tokenRef.current).catch(() => {});
+    };
+    sendPresence();
+    const intervalId = window.setInterval(sendPresence, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, [data?.authenticated]);
+
+  useEffect(() => {
     if (!data || !tokenRef.current || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get("payment");
