@@ -6224,13 +6224,13 @@ async function startServer() {
   app.get("/sitemap.xml", (_req, res) => {
     const urls = publicSitemapPaths
       .map((route) => `    <url><loc>${canonicalSiteUrl}${route}</loc></url>`)
-      .join("\\n");
+      .join("\n");
     const sitemap = [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
       urls,
       "</urlset>",
-    ].join("\\n");
+    ].join("\n");
 
     res
       .status(200)
@@ -6254,7 +6254,7 @@ async function startServer() {
         "Disallow: /settings",
         `Sitemap: ${canonicalSiteUrl}/sitemap.xml`,
         "",
-      ].join("\\n"));
+      ].join("\n"));
   });
 
   if (process.env.NODE_ENV !== "production") {
