@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,6 +16,7 @@ import { safeExternalHref } from "../utils/url";
 export default function AdminWorkspace() {
   const {
     data,
+    refresh,
     adminClaim,
     adminLogin,
     adminLogout,
@@ -31,13 +32,18 @@ export default function AdminWorkspace() {
   } = useMarketplace();
 
   const [tab, setTab] = useState<
-    "ledger" | "hackathons" | "disputes" | "verifications" | "settings"
+    "ledger" | "hackathons" | "disputes" | "verifications" | "settings" | "users"
   >("ledger");
   const [passcodeInput, setPasscodeInput] = useState("");
   const [confirmPasscode, setConfirmPasscode] = useState("");
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [ledgerSearch, setLedgerSearch] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState<
+    "ALL" | "FREELANCER" | "COMPANY" | "INDIVIDUAL_CLIENT" | "ADMIN"
+  >("ALL");
+  const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "ACTIVE" | "SUSPENDED">("ALL");
   const [ledgerFilter, setLedgerFilter] = useState<
     "ALL" | "ACTIVE" | "COMPLETED" | "HELD" | "DISPUTED" | "REFUNDED"
   >("ALL");
@@ -58,6 +64,35 @@ export default function AdminWorkspace() {
   const users = data?.users ?? [];
   const jobs = data?.jobs ?? [];
   const settings = data?.platformSettings;
+  const onlineCutoff = Date.now() - 5 * 60_000;
+  const onlineUsers = users.filter(
+    (user) =>
+      user.status !== "SUSPENDED" &&
+      Boolean(user.lastSeenAt) &&
+      Date.parse(user.lastSeenAt as string) >= onlineCutoff
+  );
+  const filteredUsers = useMemo(() => {
+    const query = userSearch.trim().toLowerCase();
+    return users
+      .filter((user) => userRoleFilter === "ALL" || user.role === userRoleFilter)
+      .filter((user) => userStatusFilter === "ALL" || (user.status ?? "ACTIVE") === userStatusFilter)
+      .filter((user) => {
+        if (!query) return true;
+        return `${user.firstName} ${user.lastName} ${user.email}`.toLowerCase().includes(query);
+      })
+      .sort((left, right) => {
+        const leftSeen = left.lastSeenAt ? Date.parse(left.lastSeenAt) : 0;
+        const rightSeen = right.lastSeenAt ? Date.parse(right.lastSeenAt) : 0;
+        return rightSeen - leftSeen;
+      });
+  }, [users, userSearch, userRoleFilter, userStatusFilter]);
+
+  useEffect(() => {
+    if (tab !== "users" || !data?.adminAuthenticated) return;
+    void refresh();
+    const intervalId = window.setInterval(() => void refresh(), 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [tab, data?.adminAuthenticated, refresh]);
 
   const totalVolume = agreements.reduce((sum, a) => sum + a.totalAmount, 0);
   const totalCommission = agreements.reduce(
@@ -128,6 +163,12 @@ export default function AdminWorkspace() {
       to: "#verifications",
       active: tab === "verifications",
       onClick: () => setTab("verifications"),
+    },
+    {
+      label: "User Management",
+      to: "#users",
+      active: tab === "users",
+      onClick: () => setTab("users"),
     },
     {
       label: "Gateway Settings",
@@ -328,7 +369,9 @@ export default function AdminWorkspace() {
               ? "Disputes & Refunds"
               : tab === "verifications"
                 ? "Verifications & Moderation"
-                : "Gateway Settings"
+                : tab === "users"
+                  ? "User Management"
+                  : "Gateway Settings"
       }
       navItems={navItems}
     >
@@ -350,6 +393,7 @@ export default function AdminWorkspace() {
                 ["hackathons", "Hackathons (40%)"],
                 ["disputes", `Disputes (${openDisputes.length})`],
                 ["verifications", "Verifications"],
+                ["users", "Users"],
                 ["settings", "Settings"],
               ] as const
             ).map(([id, label]) => (
@@ -379,6 +423,8 @@ export default function AdminWorkspace() {
         </div>
       </div>
 
+      {tab !== "users" && (
+        <>
       {/* KPI Row */}
       <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-[#DCE5F5] bg-white p-5">
@@ -458,6 +504,8 @@ export default function AdminWorkspace() {
           />
         </div>
       </div>
+        </>
+      )}
 
       {notice && (
         <div className="mb-6 flex items-center gap-2 rounded-xl border border-[#DCE5F5] bg-[#EAF6FF] px-4 py-3 text-xs font-semibold text-[#1C2459]">
@@ -474,6 +522,170 @@ export default function AdminWorkspace() {
           <AlertTriangle className="h-4 w-4" />
           <span>{error}</span>
         </div>
+      )}
+
+      {tab === "users" && (
+        <section className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#1C2459]">User Management</h2>
+              <p className="mt-1 text-sm text-[#59617F]">
+                Monitor registered accounts, recent sign-ins, and authenticated activity across ZENTRIX.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#DCE5F5] bg-white px-3 py-2 text-xs font-semibold text-[#1C2459] hover:border-[#6757C8]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh users
+            </button>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {[
+              { label: "Registered users", value: users.length },
+              { label: "Online now", value: onlineUsers.length },
+              { label: "Freelancers", value: users.filter((user) => user.role === "FREELANCER").length },
+              { label: "Companies", value: users.filter((user) => user.role === "COMPANY").length },
+              { label: "Individual clients", value: users.filter((user) => user.role === "INDIVIDUAL_CLIENT").length },
+            ].map((metric) => (
+              <div key={metric.label} className="rounded-xl border border-[#DCE5F5] bg-white p-4">
+                <p className="text-xs font-medium text-[#59617F]">{metric.label}</p>
+                <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-[#1C2459]">
+                  {metric.value}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-[#DCE5F5] bg-white p-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#DCE5F5] bg-[#F4F7FF] px-3">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[#59617F]" />
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(event) => setUserSearch(event.target.value)}
+                  placeholder="Search name or email..."
+                  className="h-10 w-full bg-transparent text-xs text-[#1C2459] outline-none"
+                />
+              </div>
+              <select
+                aria-label="Filter users by role"
+                value={userRoleFilter}
+                onChange={(event) => setUserRoleFilter(event.target.value as typeof userRoleFilter)}
+                className="h-10 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs font-semibold text-[#1C2459]"
+              >
+                <option value="ALL">All account types</option>
+                <option value="FREELANCER">Freelancers</option>
+                <option value="COMPANY">Companies</option>
+                <option value="INDIVIDUAL_CLIENT">Individual clients</option>
+                <option value="ADMIN">Administrators</option>
+              </select>
+              <select
+                aria-label="Filter users by account status"
+                value={userStatusFilter}
+                onChange={(event) => setUserStatusFilter(event.target.value as typeof userStatusFilter)}
+                className="h-10 rounded-lg border border-[#DCE5F5] bg-white px-3 text-xs font-semibold text-[#1C2459]"
+              >
+                <option value="ALL">All statuses</option>
+                <option value="ACTIVE">Active accounts</option>
+                <option value="SUSPENDED">Suspended accounts</option>
+              </select>
+            </div>
+
+            <p className="mt-3 text-xs text-[#59617F]">
+              Online means the account sent an authenticated activity signal within the last 5 minutes. The list refreshes every 30 seconds while this tab is open.
+            </p>
+
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[900px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#DCE5F5] text-[#59617F]">
+                    <th className="px-3 py-3 font-semibold">Account</th>
+                    <th className="px-3 py-3 font-semibold">Role</th>
+                    <th className="px-3 py-3 font-semibold">Presence</th>
+                    <th className="px-3 py-3 font-semibold">Registered</th>
+                    <th className="px-3 py-3 font-semibold">Last sign-in</th>
+                    <th className="px-3 py-3 font-semibold">Last activity</th>
+                    <th className="px-3 py-3 font-semibold">Status</th>
+                    <th className="px-3 py-3 text-right font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((user) => {
+                    const isOnline =
+                      user.status !== "SUSPENDED" &&
+                      Boolean(user.lastSeenAt) &&
+                      Date.parse(user.lastSeenAt as string) >= onlineCutoff;
+                    return (
+                      <tr key={user.id} className="border-b border-[#EEF1F8] last:border-0">
+                        <td className="px-3 py-3">
+                          <p className="font-semibold text-[#1C2459]">
+                            {user.firstName} {user.lastName}
+                          </p>
+                          <p className="mt-1 text-[#59617F]">{user.email}</p>
+                        </td>
+                        <td className="px-3 py-3 text-[#59617F]">
+                          {user.role.replaceAll("_", " ")}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className={`inline-flex items-center gap-1.5 font-semibold ${isOnline ? "text-[#15803D]" : "text-[#7B849D]"}`}>
+                            <span className={`h-2 w-2 rounded-full ${isOnline ? "bg-[#16A34A]" : "bg-[#A8B0C2]"}`} />
+                            {isOnline ? "Online" : "Offline"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-[#59617F]">
+                          {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : "Not recorded"}
+                        </td>
+                        <td className="px-3 py-3 text-[#59617F]">
+                          {user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : "Not recorded"}
+                        </td>
+                        <td className="px-3 py-3 text-[#59617F]">
+                          {user.lastSeenAt ? new Date(user.lastSeenAt).toLocaleString() : "Not recorded"}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className={`font-semibold ${user.status === "SUSPENDED" ? "text-[#DC2626]" : "text-[#15803D]"}`}>
+                            {user.status ?? "ACTIVE"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={busy || user.role === "ADMIN"}
+                            onClick={() => {
+                              const nextStatus = user.status === "SUSPENDED" ? "ACTIVE" : "SUSPENDED";
+                              void runAdminAction(
+                                () => setUserStatus(user.id, nextStatus),
+                                `${user.firstName} ${user.lastName} set to ${nextStatus}.`,
+                                "Could not update account status"
+                              );
+                            }}
+                            className="rounded-lg border border-[#DCE5F5] px-3 py-1.5 font-semibold text-[#1C2459] disabled:opacity-40"
+                          >
+                            {user.status === "SUSPENDED" ? "Reactivate" : "Suspend"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-3 py-10 text-center text-[#7B849D]">
+                        No accounts match these filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-right text-xs text-[#59617F]">
+              Showing {filteredUsers.length} of {users.length} registered accounts
+            </p>
+          </div>
+        </section>
       )}
 
       {/* TAB 1: PAYMENTS, PAYOUT RETRIES & WEBHOOK LEDGER */}
@@ -950,55 +1162,6 @@ export default function AdminWorkspace() {
                     }`}
                   >
                     {sk.verified ? "Verified (Revoke)" : "Verify Skill"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Users & Accounts */}
-          <div className="rounded-xl border border-[#DCE5F5] bg-white p-6">
-            <h2 className="font-display text-lg font-bold text-[#1C2459]">
-              Marketplace Accounts
-            </h2>
-            <div className="mt-4 divide-y divide-[#DCE5F5]">
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="flex items-center justify-between gap-3 py-3 text-xs"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-[#1C2459]">
-                      {u.firstName} {u.lastName} ({u.role})
-                    </p>
-                    <p className="text-[#59617F]">
-                      {u.email} ·{" "}
-                      <span
-                        className={`font-semibold ${
-                          u.status === "SUSPENDED"
-                            ? "text-[#DC2626]"
-                            : "text-[#16A34A]"
-                        }`}
-                      >
-                        {u.status}
-                      </span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy || u.role === "ADMIN"}
-                    onClick={() => {
-                      const nextStatus =
-                        u.status === "SUSPENDED" ? "ACTIVE" : "SUSPENDED";
-                      void runAdminAction(
-                        () => setUserStatus(u.id, nextStatus),
-                        `${u.firstName} ${u.lastName} set to ${nextStatus}.`,
-                        "Could not update account status"
-                      );
-                    }}
-                    className="rounded-lg border border-[#DCE5F5] px-3 py-1.5 font-semibold text-[#1C2459] disabled:opacity-40"
-                  >
-                    {u.status === "SUSPENDED" ? "Reactivate" : "Suspend"}
                   </button>
                 </div>
               ))}
