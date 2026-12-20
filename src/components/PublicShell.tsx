@@ -229,6 +229,12 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               <Link to="/terms" className="hover:text-[#1C2459]">
                 Terms of service
               </Link>
+              <a
+                href="mailto:fintechdevelopersolutions@gmail.com"
+                className="hover:text-[#1C2459]"
+              >
+                Support: fintechdevelopersolutions@gmail.com
+              </a>
             </div>
           </div>
         </div>
