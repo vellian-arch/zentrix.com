@@ -36,6 +36,8 @@ export interface PortfolioItem {
   authorHeadline: string;
   authorAvatar?: string;
   featured?: boolean;
+  /** Admin-controlled public visibility; false hides the item without deleting it. */
+  publiclyVisible?: boolean;
   createdAt: string;
 }
 
