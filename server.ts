@@ -3627,6 +3627,15 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.post("/api/auth/presence", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state);
+    if (!user) return;
+    user.lastSeenAt = new Date().toISOString();
+    await saveStore(state);
+    res.json({ ok: true, lastSeenAt: user.lastSeenAt });
+  });
+
   app.post("/api/auth/admin-claim", rateLimitAdminAuth, async (req, res) => {
     if (isAdminConfigured()) {
       res.status(409).json({
@@ -3653,6 +3662,9 @@ async function startServer() {
     secrets.tokenVersions[adminUser.id] = nextTv;
     await saveAuthSecrets(secrets);
 
+    const signedInAt = new Date().toISOString();
+    adminUser.lastLoginAt = signedInAt;
+    adminUser.lastSeenAt = signedInAt;
     const token = issueSessionToken(adminUser, nextTv);
     setSessionCookie(req, res, token);
     addNotification(
@@ -3687,6 +3699,10 @@ async function startServer() {
       res.status(404).json({ message: "Admin operator account not found." });
       return;
     }
+    const signedInAt = new Date().toISOString();
+    adminUser.lastLoginAt = signedInAt;
+    adminUser.lastSeenAt = signedInAt;
+    await saveStore(state);
     const token = issueSessionToken(adminUser);
     setSessionCookie(req, res, token);
     res.json({ user: adminUser, token, adminConfigured: true });
@@ -3750,6 +3766,10 @@ async function startServer() {
       return;
     }
 
+    const signedInAt = new Date().toISOString();
+    user.lastLoginAt = signedInAt;
+    user.lastSeenAt = signedInAt;
+    await saveStore(state);
     const token = issueSessionToken(user);
     setSessionCookie(req, res, token);
     res.json({ user, token });
@@ -4052,6 +4072,9 @@ async function startServer() {
       status: "ACTIVE",
       organizationId: orgId,
       organizationName: orgName,
+      createdAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
     };
     state.users.push(newUser);
     ensureUserMaps(state);

@@ -11,6 +11,12 @@ export interface UserAccount {
   organizationId?: string;
   organizationName?: string;
   avatarUrl?: string;
+  /** ISO timestamp when the account was registered. */
+  createdAt?: string;
+  /** ISO timestamp of the most recent successful sign-in. */
+  lastLoginAt?: string;
+  /** ISO timestamp of the most recent authenticated activity heartbeat. */
+  lastSeenAt?: string;
 }
 
 export interface FreelancerSkill {
