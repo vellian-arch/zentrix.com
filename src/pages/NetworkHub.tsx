@@ -135,7 +135,7 @@ export default function NetworkHub() {
   ];
 
   return (
-    <WorkspaceShell workspace={role === "COMPANY" ? "Company" : role === "INDIVIDUAL_CLIENT" ? "Individual Client" : "Freelancer"}
+    <WorkspaceShell workspace={role === "ADMIN" ? "Admin" : role === "COMPANY" ? "Company" : role === "INDIVIDUAL_CLIENT" ? "Individual Client" : "Freelancer"}
       breadcrumb="ZENTRIX Network" navItems={navItems}>
       <div className="space-y-6">
         <div>
@@ -165,7 +165,7 @@ export default function NetworkHub() {
         </section>}
 
         {tab === "interviews" && <section className="space-y-4">
-          {hiring && <form onSubmit={createInterview} className="space-y-3 rounded-xl border border-[#DCE5F5] bg-white p-5">
+          {(role === "COMPANY" || role === "INDIVIDUAL_CLIENT") && <form onSubmit={createInterview} className="space-y-3 rounded-xl border border-[#DCE5F5] bg-white p-5">
             <h2 className="font-bold text-[#1C2459]">Schedule an interview</h2>
             <select required value={schedule.applicationId} onChange={(e) => setSchedule({ ...schedule, applicationId: e.target.value })} className="w-full rounded-lg border border-[#DCE5F5] p-3 text-sm">
               <option value="">Choose a shortlisted applicant</option>

@@ -14,7 +14,7 @@ export default function ProtectedRoute({
   allowedRoles,
   children,
 }: {
-  allowedRoles?: Exclude<UserRole, "ADMIN">[];
+  allowedRoles?: UserRole[];
   children: React.ReactNode;
 }) {
   const { data, loading } = useMarketplace();
@@ -36,11 +36,11 @@ export default function ProtectedRoute({
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
   }
 
-  if (user.role === "ADMIN") {
+  if (user.role === "ADMIN" && !allowedRoles?.includes("ADMIN")) {
     return <Navigate to="/admin" replace />;
   }
 
-  if (user.emailVerified !== true) {
+  if (user.role !== "ADMIN" && user.emailVerified !== true) {
     return <Navigate to="/verify-email" replace />;
   }
 

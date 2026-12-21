@@ -108,14 +108,12 @@ export default function WorkspaceShell({
                 </Link>
               )
             )}
-            {currentUser?.role !== "ADMIN" && (
-              <Link
-                to="/network"
-                className="mt-1 rounded-lg px-3 py-2.5 text-sm font-medium text-[#59617F] hover:bg-[#F4F7FF] hover:text-[#1C2459]"
-              >
-                Talent & Community
-              </Link>
-            )}
+            <Link
+              to="/network"
+              className="mt-1 rounded-lg px-3 py-2.5 text-sm font-medium text-[#59617F] hover:bg-[#F4F7FF] hover:text-[#1C2459]"
+            >
+              Talent & Community
+            </Link>
           </nav>
 
           {currentUser && (
