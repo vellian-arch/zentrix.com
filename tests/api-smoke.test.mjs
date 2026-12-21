@@ -84,7 +84,11 @@ async function waitForServer() {
     }
     try {
       const response = await fetch(`${baseUrl}/api/health`);
-      if (response.ok) return;
+      if (response.ok) {
+        assert.equal(response.headers.get("x-frame-options"), "DENY");
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        return;
+      }
     } catch {
       // Server is still starting.
     }
@@ -273,6 +277,11 @@ test(
       });
       assert.equal(adminClaim.response.status, 201, JSON.stringify(adminClaim.data));
       const adminToken = adminClaim.data.token;
+      const adminCookie = adminClaim.response.headers.get("set-cookie") || "";
+      assert.match(adminCookie, /SameSite=Lax/i);
+      assert.doesNotMatch(adminCookie, /SameSite=None/i);
+      const adminPayload = JSON.parse(Buffer.from(adminToken.split(".")[0], "base64url").toString("utf8"));
+      assert.ok(adminPayload.exp - Date.now() <= 60 * 60 * 1000 + 1000);
 
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const failedAdminLogin = await api("/api/auth/admin-login", {
