@@ -132,6 +132,7 @@ interface AuthSecretsStore {
   tokenVersions: Record<string, number>;
   passwordResetTokens: Record<string, PasswordResetRecord>;
   emailVerificationTokens: Record<string, PasswordResetRecord>;
+  adminLoginAttempts: Record<string, { count: number; windowStartedAt: number; lockedUntil: number }>;
 }
 
 let databasePool: Pool | null = null;
@@ -146,6 +147,7 @@ function createEmptyAuthSecrets(): AuthSecretsStore {
     tokenVersions: {},
     passwordResetTokens: {},
     emailVerificationTokens: {},
+    adminLoginAttempts: {},
   };
 }
 
@@ -171,6 +173,7 @@ function loadAuthSecrets(): AuthSecretsStore {
     tokenVersions: parsed.tokenVersions ?? {},
     passwordResetTokens: parsed.passwordResetTokens ?? {},
     emailVerificationTokens: parsed.emailVerificationTokens ?? {},
+    adminLoginAttempts: parsed.adminLoginAttempts ?? {},
   };
   return runtimeAuthSecrets;
 }
@@ -427,7 +430,7 @@ function setSessionCookie(
   token: string
 ): void {
   const attrs = isHttpsRequest(req)
-    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned"
+    ? "Path=/; HttpOnly; Secure; SameSite=Lax"
     : "Path=/; HttpOnly; SameSite=Lax";
   res.setHeader(
     "Set-Cookie",
@@ -439,7 +442,7 @@ function setSessionCookie(
 
 function clearSessionCookie(req: express.Request, res: express.Response): void {
   const attrs = isHttpsRequest(req)
-    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned"
+    ? "Path=/; HttpOnly; Secure; SameSite=Lax"
     : "Path=/; HttpOnly; SameSite=Lax";
   res.setHeader("Set-Cookie", `${SESSION_COOKIE_NAME}=; ${attrs}; Max-Age=0`);
 }
@@ -472,9 +475,6 @@ function extractCookieToken(req: express.Request): string | null {
 }
 
 function isSameOriginMutationRequest(req: express.Request): boolean {
-  if (req.headers["x-requested-with"] === "XMLHttpRequest") {
-    return true;
-  }
   const forwardedHost = req.headers["x-forwarded-host"];
   const expectedHost = (
     Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host || ""
@@ -556,6 +556,51 @@ function createRateLimiter(prefix: string, maxRequests: number, windowMs: number
 const rateLimitAuth = createRateLimiter("auth", 25, 60_000);
 const rateLimitAdminAuth = createRateLimiter("admin_auth", 10, 60_000);
 const rateLimitMutations = createRateLimiter("mut", 120, 60_000);
+const ADMIN_LOGIN_MAX_FAILURES = 5;
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60_000;
+const ADMIN_LOGIN_LOCKOUT_MS = 15 * 60_000;
+
+function adminAttemptKey(req: express.Request): string {
+  const address = req.ip || req.socket.remoteAddress || "unknown";
+  return crypto.createHash("sha256").update(address).digest("hex");
+}
+
+function adminLoginRetryAfter(req: express.Request): number {
+  const record = loadAuthSecrets().adminLoginAttempts[adminAttemptKey(req)];
+  if (!record || record.lockedUntil <= Date.now()) return 0;
+  return Math.max(1, Math.ceil((record.lockedUntil - Date.now()) / 1000));
+}
+
+async function recordAdminLoginFailure(req: express.Request): Promise<number> {
+  const secrets = loadAuthSecrets();
+  const now = Date.now();
+  const key = adminAttemptKey(req);
+  const previous = secrets.adminLoginAttempts[key];
+  const record = previous && now - previous.windowStartedAt < ADMIN_LOGIN_WINDOW_MS
+    ? { ...previous }
+    : { count: 0, windowStartedAt: now, lockedUntil: 0 };
+  record.count += 1;
+  if (record.count >= ADMIN_LOGIN_MAX_FAILURES) record.lockedUntil = now + ADMIN_LOGIN_LOCKOUT_MS;
+  secrets.adminLoginAttempts[key] = record;
+  for (const [attemptKey, attempt] of Object.entries(secrets.adminLoginAttempts)) {
+    if (now - attempt.windowStartedAt > 24 * 60 * 60_000 && attempt.lockedUntil <= now) delete secrets.adminLoginAttempts[attemptKey];
+  }
+  const entries = Object.entries(secrets.adminLoginAttempts);
+  if (entries.length > 1000) {
+    entries.sort((a, b) => a[1].windowStartedAt - b[1].windowStartedAt);
+    for (const [attemptKey] of entries.slice(0, entries.length - 1000)) delete secrets.adminLoginAttempts[attemptKey];
+  }
+  await saveAuthSecrets(secrets);
+  return record.lockedUntil > now ? Math.max(1, Math.ceil((record.lockedUntil - now) / 1000)) : 0;
+}
+
+async function clearAdminLoginFailures(req: express.Request): Promise<void> {
+  const secrets = loadAuthSecrets();
+  const key = adminAttemptKey(req);
+  if (!secrets.adminLoginAttempts[key]) return;
+  delete secrets.adminLoginAttempts[key];
+  await saveAuthSecrets(secrets);
+}
 
 function cleanText(raw: unknown, maxLen: number): string {
   if (typeof raw !== "string") return "";
@@ -2141,6 +2186,7 @@ async function initializePostgresPersistence(): Promise<void> {
       tokenVersions: parsed.tokenVersions ?? {},
       passwordResetTokens: parsed.passwordResetTokens ?? {},
       emailVerificationTokens: parsed.emailVerificationTokens ?? {},
+      adminLoginAttempts: parsed.adminLoginAttempts ?? {},
     };
   } else {
     runtimeAuthSecrets = createEmptyAuthSecrets();
@@ -3138,6 +3184,10 @@ async function startServer() {
 
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+    if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader(
       "Permissions-Policy",
@@ -3618,6 +3668,7 @@ async function startServer() {
         currentUser: null,
         currentUserId: "",
         adminConfigured: isAdminConfigured(),
+        adminSetupAllowed: process.env.NODE_ENV !== "production",
         adminAuthenticated: false,
       });
       return;
@@ -3633,6 +3684,7 @@ async function startServer() {
       currentUserId: authUser.id,
       sessionToken,
       adminConfigured: isAdminConfigured(),
+      adminSetupAllowed: process.env.NODE_ENV !== "production",
       adminAuthenticated: authUser.role === "ADMIN",
     });
   });
@@ -3671,11 +3723,19 @@ async function startServer() {
       });
       return;
     }
+    if (process.env.NODE_ENV === "production") {
+      res.status(503).json({ message: "First-time Admin setup is disabled in production. Set ZENTRIX_ADMIN_PASSCODE securely in Render Environment, then refresh this page." });
+      return;
+    }
     const { passcode } = req.body as { passcode?: string };
     if (!passcode || typeof passcode !== "string" || passcode.trim().length < 8 || passcode.trim().length > 128) {
       res.status(400).json({
         message: "Choose an Admin security passcode of 8 to 128 characters.",
       });
+      return;
+    }
+    if (isWeakPassword(passcode.trim())) {
+      res.status(400).json({ message: "Choose a stronger Admin passcode. Avoid common passwords, repeated characters, and simple keyboard or number sequences." });
       return;
     }
     const state = loadStore();
@@ -3712,15 +3772,28 @@ async function startServer() {
       });
       return;
     }
+    const retryAfter = adminLoginRetryAfter(req);
+    if (retryAfter > 0) {
+      res.setHeader("Retry-After", String(retryAfter));
+      res.status(429).json({ message: "Admin sign-in is temporarily locked after repeated failed attempts. Please wait before trying again." });
+      return;
+    }
     const { passcode } = req.body as { passcode?: string };
     if (!passcode || typeof passcode !== "string" || passcode.length > 128) {
       res.status(400).json({ message: "Admin passcode is required." });
       return;
     }
     if (!verifyAdminPasscode(passcode.trim())) {
+      const lockoutSeconds = await recordAdminLoginFailure(req);
+      if (lockoutSeconds > 0) {
+        res.setHeader("Retry-After", String(lockoutSeconds));
+        res.status(429).json({ message: "Admin sign-in is temporarily locked after repeated failed attempts. Please wait before trying again." });
+        return;
+      }
       res.status(401).json({ message: "Invalid Admin security passcode." });
       return;
     }
+    await clearAdminLoginFailures(req);
     const state = loadStore();
     const adminUser = state.users.find((u) => u.role === "ADMIN");
     if (!adminUser) {
