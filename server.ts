@@ -335,7 +335,7 @@ function isWeakPassword(password: string): boolean {
   ]);
 
   if (commonPasswords.has(normalized)) return true;
-  if (/^(.)\\1{7,}$/.test(normalized)) return true;
+  if (/^(.)\1{7,}$/.test(normalized)) return true;
   if (/^(?:0123456789|1234567890|12345678|23456789|34567890|87654321|98765432)$/.test(normalized)) return true;
   if (/^(?:qwertyuiop|asdfghjk|zxcvbnm)/.test(normalized)) return true;
   return false;
