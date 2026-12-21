@@ -93,7 +93,7 @@ function resolveDataPath(primary: string, fallback: string): string {
 const STORE_FILE = resolveDataPath(PRIMARY_STORE_FILE, FALLBACK_STORE_FILE);
 const AUTH_FILE = resolveDataPath(PRIMARY_AUTH_FILE, FALLBACK_AUTH_FILE);
 
-if (process.env.NODE_ENV === "production" && !configuredDataDir && !configuredDatabaseUrl) {
+if (isProductionRuntime() && !configuredDataDir && !configuredDatabaseUrl) {
   console.warn(
     "ZENTRIX_DATA_DIR is not configured. Local application data may be lost when the hosting instance restarts or redeploys. Mount a persistent disk and set ZENTRIX_DATA_DIR to its mount path."
   );
@@ -118,6 +118,7 @@ function writeJsonAtomically(filePath: string, value: unknown): void {
 }
 const SESSION_COOKIE_NAME = "zentrix_session";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
+const ADMIN_SESSION_TTL_SECONDS = 60 * 60;
 let cachedSessionSecret: string | null = null;
 
 interface PasswordResetRecord {
@@ -350,6 +351,12 @@ function verifyEnvPasscode(candidate: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === "production" ||
+    Boolean(process.env.RENDER_SERVICE_ID) ||
+    (Boolean(configuredDatabaseUrl) && process.env.NODE_ENV !== "test");
+}
+
 function isAdminConfigured(): boolean {
   if (process.env.ZENTRIX_ADMIN_PASSCODE?.trim()) return true;
   const secrets = loadAuthSecrets();
@@ -381,7 +388,7 @@ function issueSessionToken(user: UserAccount, tokenVersion?: number): string {
     uid: user.id,
     role: user.role,
     tv,
-    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+    exp: Date.now() + (user.role === "ADMIN" ? ADMIN_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS) * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto
@@ -429,6 +436,8 @@ function setSessionCookie(
   res: express.Response,
   token: string
 ): void {
+  const payload = parseSessionToken(token);
+  const maxAge = payload ? Math.max(1, Math.ceil((payload.exp - Date.now()) / 1000)) : SESSION_TTL_SECONDS;
   const attrs = isHttpsRequest(req)
     ? "Path=/; HttpOnly; Secure; SameSite=Lax"
     : "Path=/; HttpOnly; SameSite=Lax";
@@ -436,7 +445,7 @@ function setSessionCookie(
     "Set-Cookie",
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(
       token
-    )}; ${attrs}; Max-Age=${SESSION_TTL_SECONDS}`
+    )}; ${attrs}; Max-Age=${maxAge}`
   );
 }
 
@@ -2113,7 +2122,7 @@ async function saveStore(state: StoreState): Promise<void> {
 
 async function initializePostgresPersistence(): Promise<void> {
   if (!configuredDatabaseUrl) {
-    if (process.env.NODE_ENV === "production") {
+    if (isProductionRuntime()) {
       throw new Error("DATABASE_URL is required in production. Refusing to start with temporary JSON storage.");
     }
     return;
@@ -3668,7 +3677,7 @@ async function startServer() {
         currentUser: null,
         currentUserId: "",
         adminConfigured: isAdminConfigured(),
-        adminSetupAllowed: process.env.NODE_ENV !== "production",
+        adminSetupAllowed: !isProductionRuntime(),
         adminAuthenticated: false,
       });
       return;
@@ -3684,7 +3693,7 @@ async function startServer() {
       currentUserId: authUser.id,
       sessionToken,
       adminConfigured: isAdminConfigured(),
-      adminSetupAllowed: process.env.NODE_ENV !== "production",
+      adminSetupAllowed: !isProductionRuntime(),
       adminAuthenticated: authUser.role === "ADMIN",
     });
   });
@@ -3723,7 +3732,7 @@ async function startServer() {
       });
       return;
     }
-    if (process.env.NODE_ENV === "production") {
+    if (isProductionRuntime()) {
       res.status(503).json({ message: "First-time Admin setup is disabled in production. Set ZENTRIX_ADMIN_PASSCODE securely in Render Environment, then refresh this page." });
       return;
     }
@@ -6414,7 +6423,7 @@ async function startServer() {
       ].join("\n"));
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProductionRuntime()) {
     app.use(
       "/src/assets/images",
       express.static(path.resolve(process.cwd(), "src/assets/images"), {
