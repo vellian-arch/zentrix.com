@@ -57,7 +57,7 @@ export default function App() {
           <Route path="/companies" element={<CompaniesPage />} />
           <Route path="/repositories" element={<RepositoriesPage />} />
           <Route path="/hackathons" element={<HackathonsPage />} />
-          <Route path="/network" element={<ProtectedRoute allowedRoles={["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT"]}><NetworkHub /></ProtectedRoute>} />
+          <Route path="/network" element={<ProtectedRoute allowedRoles={["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]}><NetworkHub /></ProtectedRoute>} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
