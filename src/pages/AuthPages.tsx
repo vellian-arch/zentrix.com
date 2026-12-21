@@ -15,7 +15,7 @@ function isWeakPassword(password: string): boolean {
     "00000000", "admin123", "letmein1", "welcome1",
   ]);
   return commonPasswords.has(normalized) ||
-    /^(.)\\1{7,}$/.test(normalized) ||
+    /^(.)\1{7,}$/.test(normalized) ||
     /^(?:0123456789|1234567890|12345678|23456789|34567890|87654321|98765432)$/.test(normalized) ||
     /^(?:qwertyuiop|asdfghjk|zxcvbnm)/.test(normalized);
 }
