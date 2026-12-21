@@ -6431,6 +6431,13 @@ async function startServer() {
       return;
     }
     const records = ((state as StoreState & { interviews?: any[] }).interviews ??= []);
+    const existingInvitation = records.find((item) =>
+      item.applicationId === application.id && ["PROPOSED", "ACCEPTED"].includes(item.status)
+    );
+    if (existingInvitation) {
+      res.status(409).json({ message: "An active interview invitation already exists for this applicant." });
+      return;
+    }
     const interview = {
       id: `int_${crypto.randomBytes(8).toString("hex")}`,
       applicationId: application.id, jobTitle: application.jobTitle,
@@ -6469,6 +6476,14 @@ async function startServer() {
     }
     interview.status = nextStatus;
     interview.updatedAt = new Date().toISOString();
+    const recipientId = isFreelancer ? interview.organizerId : interview.freelancerId;
+    addNotification(
+      state,
+      "Interview updated",
+      `${isFreelancer ? interview.freelancerName : interview.organizerName} ${String(nextStatus).toLowerCase()} the interview for ${interview.jobTitle}.`,
+      "SYSTEM",
+      [recipientId]
+    );
     await saveStore(state);
     res.json({ interview });
   });
