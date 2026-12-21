@@ -6489,16 +6489,29 @@ async function startServer() {
   });
 
   // Developer community posts are public to read; posting and discussion require an account.
+  const serializeCommunityPost = (post: any, viewerId?: string) => ({
+    id: post.id,
+    authorName: post.authorName,
+    authorRole: post.authorRole,
+    body: post.body,
+    tags: Array.isArray(post.tags) ? post.tags : [],
+    createdAt: post.createdAt,
+    comments: (Array.isArray(post.comments) ? post.comments : []).map((comment: any) => ({
+      id: comment.id,
+      authorName: comment.authorName,
+      authorRole: comment.authorRole,
+      body: comment.body,
+      createdAt: comment.createdAt,
+    })),
+    likesCount: Array.isArray(post.likedByUserIds) ? post.likedByUserIds.length : 0,
+    likedByMe: Boolean(viewerId && post.likedByUserIds?.includes(viewerId)),
+  });
+
   app.get("/api/community/posts", async (req, res) => {
     const state = loadStore();
     const viewer = resolveAuthenticatedUser(req, state);
     const records = ((state as StoreState & { communityPosts?: any[] }).communityPosts ?? []);
-    res.json({ posts: records.slice(0, 100).map((post) => ({
-      id: post.id, authorName: post.authorName, authorRole: post.authorRole,
-      body: post.body, tags: post.tags, createdAt: post.createdAt,
-      comments: post.comments, likesCount: Array.isArray(post.likedByUserIds) ? post.likedByUserIds.length : 0,
-      likedByMe: Boolean(viewer && post.likedByUserIds?.includes(viewer.id)),
-    })) });
+    res.json({ posts: records.slice(0, 100).map((post) => serializeCommunityPost(post, viewer?.id)) });
   });
 
   app.post("/api/community/posts", rateLimitMutations, async (req, res) => {
@@ -6522,7 +6535,7 @@ async function startServer() {
     };
     records.unshift(post);
     await saveStore(state);
-    res.status(201).json({ post });
+    res.status(201).json({ post: serializeCommunityPost(post, user.id) });
   });
 
   app.post("/api/community/posts/:postId/comments", rateLimitMutations, async (req, res) => {
@@ -6547,7 +6560,7 @@ async function startServer() {
     });
     post.comments = post.comments.slice(-100);
     await saveStore(state);
-    res.status(201).json({ post });
+    res.status(201).json({ post: serializeCommunityPost(post, user.id) });
   });
 
   app.post("/api/community/posts/:postId/like", rateLimitMutations, async (req, res) => {
