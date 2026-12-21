@@ -6,6 +6,20 @@ import { workspaceForRole } from "../components/ProtectedRoute";
 import { useMarketplace } from "../context/MarketplaceContext";
 import type { UserRole } from "../shared/types";
 
+function isWeakPassword(password: string): boolean {
+  const normalized = password.toLowerCase();
+  const commonPasswords = new Set([
+    "12345678", "123456789", "1234567890", "87654321",
+    "password", "password1", "password123", "qwerty123",
+    "qwertyui", "abcdefgh", "abcdefg1", "11111111",
+    "00000000", "admin123", "letmein1", "welcome1",
+  ]);
+  return commonPasswords.has(normalized) ||
+    /^(.)\1{7,}$/.test(normalized) ||
+    /^(?:0123456789|1234567890|12345678|23456789|34567890|87654321|98765432)$/.test(normalized) ||
+    /^(?:qwertyuiop|asdfghjk|zxcvbnm)/.test(normalized);
+}
+
 function sanitizeNextPath(raw: string | null): string | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -325,6 +339,10 @@ export function RegisterPage() {
     }
     if (password.length < 8) {
       setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (isWeakPassword(password)) {
+      setError("Choose a stronger password. Avoid common passwords, repeated characters, and simple keyboard or number sequences.");
       return;
     }
     if (password !== confirmPassword) {
@@ -649,8 +667,16 @@ export function ResetPasswordPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError("");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (isWeakPassword(password)) {
+      setError("Choose a stronger password. Avoid common passwords, repeated characters, and simple keyboard or number sequences.");
+      return;
+    }
+    setBusy(true);
     try {
       await resetPassword(password, resetToken.trim() || undefined);
       setDone(true);

@@ -313,6 +313,34 @@ function verifySecret(plain: string, stored: string): boolean {
   }
 }
 
+function isWeakPassword(password: string): boolean {
+  const normalized = password.toLowerCase();
+  const commonPasswords = new Set([
+    "12345678",
+    "123456789",
+    "1234567890",
+    "87654321",
+    "password",
+    "password1",
+    "password123",
+    "qwerty123",
+    "qwertyui",
+    "abcdefgh",
+    "abcdefg1",
+    "11111111",
+    "00000000",
+    "admin123",
+    "letmein1",
+    "welcome1",
+  ]);
+
+  if (commonPasswords.has(normalized)) return true;
+  if (/^(.)\1{7,}$/.test(normalized)) return true;
+  if (/^(?:0123456789|1234567890|12345678|23456789|34567890|87654321|98765432)$/.test(normalized)) return true;
+  if (/^(?:qwertyuiop|asdfghjk|zxcvbnm)/.test(normalized)) return true;
+  return false;
+}
+
 function verifyEnvPasscode(candidate: string, expected: string): boolean {
   const a = crypto.createHash("sha256").update(candidate).digest();
   const b = crypto.createHash("sha256").update(expected).digest();
@@ -3839,6 +3867,12 @@ async function startServer() {
       res.status(400).json({ message: "Password must be 8 to 128 characters." });
       return;
     }
+    if (isWeakPassword(password)) {
+      res.status(400).json({
+        message: "Choose a stronger password. Avoid common passwords, repeated characters, and simple keyboard or number sequences.",
+      });
+      return;
+    }
 
     const state = loadStore();
     const secrets = loadAuthSecrets();
@@ -4017,6 +4051,12 @@ async function startServer() {
     }
     if (!password || typeof password !== "string" || password.length < 8 || password.length > 128) {
       res.status(400).json({ message: "Password must be 8 to 128 characters." });
+      return;
+    }
+    if (isWeakPassword(password)) {
+      res.status(400).json({
+        message: "Choose a stronger password. Avoid common passwords, repeated characters, and simple keyboard or number sequences.",
+      });
       return;
     }
 
