@@ -27,6 +27,7 @@ interface BootstrapResponse extends StoreState {
   currentUser: UserAccount | null;
   sessionToken?: string;
   adminConfigured: boolean;
+  adminSetupAllowed: boolean;
   adminAuthenticated: boolean;
 }
 

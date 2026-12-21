@@ -263,6 +263,7 @@ export default function AdminWorkspace() {
 
   if (data && !data.adminAuthenticated) {
     const configured = Boolean(data.adminConfigured);
+    const setupAllowed = data.adminSetupAllowed !== false;
     return (
       <WorkspaceShell
         workspace="Admin"
@@ -284,15 +285,17 @@ export default function AdminWorkspace() {
               Protected Operations Console
             </p>
             <h1 className="mt-1 font-display text-2xl font-bold text-[#1C2459]">
-              {configured ? "Unlock Admin Operations" : "Initialize Admin Passcode"}
+              {configured ? "Unlock Admin Operations" : setupAllowed ? "Initialize Admin Passcode" : "Admin Setup Required"}
             </h1>
             <p className="mt-2 text-xs leading-5 text-[#59617F]">
               {configured
                 ? "Enter your ZENTRIX operator security passcode to access escrow settlements, held payout retries, hackathon judging, and dispute controls."
-                : "Set an operator security passcode (8+ characters) to protect Admin Operations, payout releases, and platform settings."}
+                : setupAllowed
+                  ? "Set an operator security passcode (8+ characters) to protect Admin Operations, payout releases, and platform settings."
+                  : "For security, first-time Admin setup is disabled on the production website. Set ZENTRIX_ADMIN_PASSCODE in Render Environment, then refresh this page."}
             </p>
 
-            <form onSubmit={handleAdminSecuritySubmit} className="mt-6 space-y-4">
+            {(!configured && !setupAllowed) ? null : <form onSubmit={handleAdminSecuritySubmit} className="mt-6 space-y-4">
               <div>
                 <label
                   htmlFor="admin-passcode"
@@ -350,7 +353,7 @@ export default function AdminWorkspace() {
                     ? "Unlock Admin Operations"
                     : "Save Passcode & Unlock"}
               </button>
-            </form>
+            </form>}
           </div>
         </div>
       </WorkspaceShell>

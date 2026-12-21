@@ -57,12 +57,13 @@ let serverOutput = "";
 server.stdout.setEncoding("utf8").on("data", (chunk) => (serverOutput += chunk));
 server.stderr.setEncoding("utf8").on("data", (chunk) => (serverOutput += chunk));
 
-async function api(route, { token, method = "GET", body } = {}) {
+async function api(route, { token, method = "GET", body, headers: extraHeaders = {} } = {}) {
   const response = await fetch(`${baseUrl}${route}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -83,7 +84,11 @@ async function waitForServer() {
     }
     try {
       const response = await fetch(`${baseUrl}/api/health`);
-      if (response.ok) return;
+      if (response.ok) {
+        assert.equal(response.headers.get("x-frame-options"), "DENY");
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        return;
+      }
     } catch {
       // Server is still starting.
     }
@@ -254,12 +259,52 @@ test(
       const unverifiedPublicJobs = await api("/api/jobs");
       assert.ok(!unverifiedPublicJobs.data.data.some((job) => job.id === jobId));
 
+      const weakAdminClaim = await api("/api/auth/admin-claim", {
+        method: "POST",
+        body: { passcode: "12345678" },
+      });
+      assert.equal(weakAdminClaim.response.status, 400);
+
+      const unauthenticatedAdminMutation = await api("/api/admin/settings", {
+        method: "PATCH",
+        body: { automaticPayoutsEnabled: false },
+      });
+      assert.equal(unauthenticatedAdminMutation.response.status, 401);
+
       const adminClaim = await api("/api/auth/admin-claim", {
         method: "POST",
         body: { passcode: "SmokeTest-Admin-2026!" },
       });
       assert.equal(adminClaim.response.status, 201, JSON.stringify(adminClaim.data));
       const adminToken = adminClaim.data.token;
+      const adminCookie = adminClaim.response.headers.get("set-cookie") || "";
+      assert.match(adminCookie, /SameSite=Lax/i);
+      assert.doesNotMatch(adminCookie, /SameSite=None/i);
+      const adminPayload = JSON.parse(Buffer.from(adminToken.split(".")[0], "base64url").toString("utf8"));
+      assert.ok(adminPayload.exp - Date.now() <= 60 * 60 * 1000 + 1000);
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const failedAdminLogin = await api("/api/auth/admin-login", {
+          method: "POST",
+          body: { passcode: "Wrong-Admin-Passcode!" },
+          headers: { "x-forwarded-for": "198.51.100.27" },
+        });
+        assert.equal(failedAdminLogin.response.status, attempt === 4 ? 429 : 401);
+      }
+      const blockedAdminLogin = await api("/api/auth/admin-login", {
+        method: "POST",
+        body: { passcode: "SmokeTest-Admin-2026!" },
+        headers: { "x-forwarded-for": "198.51.100.27" },
+      });
+      assert.equal(blockedAdminLogin.response.status, 429);
+
+      const successfulAdminLogin = await api("/api/auth/admin-login", {
+        method: "POST",
+        body: { passcode: "SmokeTest-Admin-2026!" },
+        headers: { "x-forwarded-for": "198.51.100.28" },
+      });
+      assert.equal(successfulAdminLogin.response.status, 200);
+
       const individualJob = await api("/api/jobs", {
         token: outsiderToken,
         method: "POST",
