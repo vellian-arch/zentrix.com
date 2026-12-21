@@ -352,7 +352,8 @@ function verifyEnvPasscode(candidate: string, expected: string): boolean {
 }
 
 function isProductionRuntime(): boolean {
-  return process.env.NODE_ENV === "production" || Boolean(process.env.RENDER_SERVICE_ID);
+  return process.env.NODE_ENV === "production" ||
+    (Boolean(process.env.RENDER_SERVICE_ID) && process.env.NODE_ENV !== "test");
 }
 
 function isAdminConfigured(): boolean {

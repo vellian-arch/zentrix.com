@@ -40,6 +40,7 @@ const server = spawn(
       // Never inherit Render's production DATABASE_URL into the smoke-test server.
       DATABASE_URL: process.env.ZENTRIX_SMOKE_TEST_DATABASE_URL || "",
       NODE_ENV: "test", // Use isolated file storage; never require or inherit production PostgreSQL.
+      RENDER_SERVICE_ID: "", // Do not let Render's parent build environment mark this isolated test server as production.
       PORT: String(port),
       ZENTRIX_DATA_DIR: path.join(tempRoot, "data"),
       ZENTRIX_ADMIN_PASSCODE: "", // Keep production admin credentials out of the isolated smoke-test server.
