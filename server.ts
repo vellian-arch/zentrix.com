@@ -1983,7 +1983,12 @@ function reconcileUnverifiedSyntheticPayPalPayments(state: StoreState): boolean 
 }
 
 function loadStore(): StoreState {
-  if (runtimeStore) return runtimeStore;
+  if (runtimeStore) {
+    const networkState = runtimeStore as StoreState & { interviews?: unknown[]; communityPosts?: unknown[] };
+    networkState.interviews ??= [];
+    networkState.communityPosts ??= [];
+    return runtimeStore;
+  }
   if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, "utf8");
       let parsed: StoreState;
@@ -1996,6 +2001,9 @@ function loadStore(): StoreState {
         );
       }
       const seedDefaults = createSeedState();
+      const networkState = parsed as StoreState & { interviews?: unknown[]; communityPosts?: unknown[] };
+      networkState.interviews ??= [];
+      networkState.communityPosts ??= [];
       const avatarDefaults: Record<string, string> = {
         user_freelancer_1: "/src/assets/images/avatar_freelancer_lead_1797447804098.jpg",
         user_company_1: "/src/assets/images/avatar_marcus_lead_1797449893226.jpg",
@@ -2153,6 +2161,9 @@ async function initializePostgresPersistence(): Promise<void> {
   if (stateResult.rows.length > 0) {
     const stored = stateResult.rows[0].payload;
     runtimeStore = typeof stored === "string" ? JSON.parse(stored) as StoreState : stored as StoreState;
+    const networkState = runtimeStore as StoreState & { interviews?: unknown[]; communityPosts?: unknown[] };
+    networkState.interviews ??= [];
+    networkState.communityPosts ??= [];
     if (!runtimeStore || !Array.isArray(runtimeStore.users) || !Array.isArray(runtimeStore.jobs)) {
       throw new Error("The PostgreSQL marketplace document is invalid. Refusing to replace it.");
     }
@@ -3111,13 +3122,10 @@ function sanitizeStateForViewer(
 
   const publicFreelancerProfiles: Record<string, PublicFreelancerProfile> = {};
   if (viewer.role === "COMPANY" || viewer.role === "INDIVIDUAL_CLIENT") {
-    for (const application of visibleApplications) {
-      if (application.freelancerId === viewer.id) continue;
-      const profile = getFreelancerProfile(state, application.freelancerId);
-      const freelancerUser = state.users.find(
-        (user) => user.id === application.freelancerId
-      );
-      publicFreelancerProfiles[application.freelancerId] = {
+    for (const freelancerUser of state.users.filter((user) => user.role === "FREELANCER" && user.status !== "SUSPENDED")) {
+      if (freelancerUser.id === viewer.id) continue;
+      const profile = getFreelancerProfile(state, freelancerUser.id);
+      publicFreelancerProfiles[freelancerUser.id] = {
         userId: profile.userId,
         headline: profile.headline,
         bio: profile.bio,
@@ -6371,6 +6379,193 @@ async function startServer() {
     await executeHackathonWinnerPayouts(state, hack);
     await saveStore(state);
     res.json({ hackathon: sanitizeHackathonForViewer(hack, user) });
+  });
+
+
+  // Talent interviews: invitations are persisted in the marketplace document.
+  app.get("/api/network/interviews", async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]);
+    if (!user) return;
+    const records = ((state as StoreState & { interviews?: any[] }).interviews ?? []);
+    res.json({ interviews: records.filter((item) =>
+      user.role === "ADMIN" || item.freelancerId === user.id || item.organizerId === user.id
+    ).sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt)) });
+  });
+
+  app.post("/api/network/interviews", rateLimitMutations, async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["COMPANY", "INDIVIDUAL_CLIENT"]);
+    if (!user) return;
+    const body = req.body as { applicationId?: string; scheduledAt?: string; durationMinutes?: number; meetingUrl?: string; notes?: string };
+    const application = state.applications.find((item) => item.id === body.applicationId);
+    if (!application || !["SHORTLISTED", "INTERVIEW"].includes(application.status)) {
+      res.status(404).json({ message: "A shortlisted applicant is required to schedule an interview." });
+      return;
+    }
+    const ownsApplication = user.role === "INDIVIDUAL_CLIENT"
+      ? application.clientUserId === user.id
+      : Boolean(user.organizationId && application.organizationId === user.organizationId);
+    if (!ownsApplication) {
+      res.status(403).json({ message: "You can only schedule interviews for applicants to your own projects." });
+      return;
+    }
+    const scheduledAt = typeof body.scheduledAt === "string" ? Date.parse(body.scheduledAt) : Number.NaN;
+    const durationMinutes = Number(body.durationMinutes);
+    if (!Number.isFinite(scheduledAt) || scheduledAt < Date.now() + 15 * 60_000 || scheduledAt > Date.now() + 90 * 24 * 60 * 60_000) {
+      res.status(400).json({ message: "Choose an interview time at least 15 minutes from now and within 90 days." });
+      return;
+    }
+    if (![15, 30, 45, 60, 90, 120, 180].includes(durationMinutes)) {
+      res.status(400).json({ message: "Choose a supported interview duration." });
+      return;
+    }
+    const meetingUrl = cleanText(body.meetingUrl, 2048);
+    if (meetingUrl && !isSafeHttpUrl(meetingUrl)) {
+      res.status(400).json({ message: "Meeting link must be a valid public http/https URL." });
+      return;
+    }
+    const freelancer = state.users.find((item) => item.id === application.freelancerId);
+    if (!freelancer) {
+      res.status(404).json({ message: "Freelancer account not found." });
+      return;
+    }
+    const records = ((state as StoreState & { interviews?: any[] }).interviews ??= []);
+    const existingInvitation = records.find((item) =>
+      item.applicationId === application.id && ["PROPOSED", "ACCEPTED"].includes(item.status)
+    );
+    if (existingInvitation) {
+      res.status(409).json({ message: "An active interview invitation already exists for this applicant." });
+      return;
+    }
+    const interview = {
+      id: `int_${crypto.randomBytes(8).toString("hex")}`,
+      applicationId: application.id, jobTitle: application.jobTitle,
+      freelancerId: freelancer.id, freelancerName: application.freelancerName,
+      organizerId: user.id, organizerName: `${user.firstName} ${user.lastName}`.trim(),
+      scheduledAt: new Date(scheduledAt).toISOString(), durationMinutes,
+      meetingUrl: meetingUrl || undefined, notes: cleanText(body.notes, 1000) || undefined,
+      status: "PROPOSED", createdAt: new Date().toISOString(),
+    };
+    records.unshift(interview);
+    application.status = "INTERVIEW";
+    application.updatedAt = new Date().toISOString();
+    addNotification(state, "Interview invitation", `${user.firstName} invited you to interview for ${application.jobTitle}.`, "SYSTEM", [freelancer.id]);
+    await saveStore(state);
+    res.status(201).json({ interview });
+  });
+
+  app.patch("/api/network/interviews/:interviewId", rateLimitMutations, async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT"]);
+    if (!user) return;
+    const records = ((state as StoreState & { interviews?: any[] }).interviews ?? []);
+    const interview = records.find((item) => item.id === req.params.interviewId);
+    if (!interview) {
+      res.status(404).json({ message: "Interview not found." });
+      return;
+    }
+    const nextStatus = req.body?.status;
+    const isFreelancer = interview.freelancerId === user.id;
+    const isOrganizer = interview.organizerId === user.id;
+    const allowed = (isFreelancer && interview.status === "PROPOSED" && ["ACCEPTED", "DECLINED"].includes(nextStatus)) ||
+      (isOrganizer && ["PROPOSED", "ACCEPTED"].includes(interview.status) && nextStatus === "CANCELLED");
+    if (!allowed) {
+      res.status(403).json({ message: "You are not allowed to make that change to this interview." });
+      return;
+    }
+    interview.status = nextStatus;
+    interview.updatedAt = new Date().toISOString();
+    const recipientId = isFreelancer ? interview.organizerId : interview.freelancerId;
+    addNotification(
+      state,
+      "Interview updated",
+      `${isFreelancer ? interview.freelancerName : interview.organizerName} ${String(nextStatus).toLowerCase()} the interview for ${interview.jobTitle}.`,
+      "SYSTEM",
+      [recipientId]
+    );
+    await saveStore(state);
+    res.json({ interview });
+  });
+
+  // Developer community posts are public to read; posting and discussion require an account.
+  app.get("/api/community/posts", async (req, res) => {
+    const state = loadStore();
+    const viewer = resolveAuthenticatedUser(req, state);
+    const records = ((state as StoreState & { communityPosts?: any[] }).communityPosts ?? []);
+    res.json({ posts: records.slice(0, 100).map((post) => ({
+      id: post.id, authorName: post.authorName, authorRole: post.authorRole,
+      body: post.body, tags: post.tags, createdAt: post.createdAt,
+      comments: post.comments, likesCount: Array.isArray(post.likedByUserIds) ? post.likedByUserIds.length : 0,
+      likedByMe: Boolean(viewer && post.likedByUserIds?.includes(viewer.id)),
+    })) });
+  });
+
+  app.post("/api/community/posts", rateLimitMutations, async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT"]);
+    if (!user) return;
+    const body = cleanText(req.body?.body, 2000);
+    if (body.length < 3) {
+      res.status(400).json({ message: "Write at least 3 characters before publishing." });
+      return;
+    }
+    const tags = Array.isArray(req.body?.tags)
+      ? [...new Set(req.body.tags.map((tag: unknown) => cleanText(tag, 24).replace(/[^a-zA-Z0-9_-]/g, "")).filter(Boolean))].slice(0, 5)
+      : [];
+    const records = ((state as StoreState & { communityPosts?: any[] }).communityPosts ??= []);
+    const post = {
+      id: `post_${crypto.randomBytes(8).toString("hex")}`,
+      authorId: user.id, authorName: `${user.firstName} ${user.lastName}`.trim(),
+      authorRole: user.role, body, tags, createdAt: new Date().toISOString(),
+      comments: [], likedByUserIds: [],
+    };
+    records.unshift(post);
+    await saveStore(state);
+    res.status(201).json({ post });
+  });
+
+  app.post("/api/community/posts/:postId/comments", rateLimitMutations, async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT"]);
+    if (!user) return;
+    const records = ((state as StoreState & { communityPosts?: any[] }).communityPosts ?? []);
+    const post = records.find((item) => item.id === req.params.postId);
+    if (!post) {
+      res.status(404).json({ message: "Community post not found." });
+      return;
+    }
+    const body = cleanText(req.body?.body, 1000);
+    if (body.length < 2) {
+      res.status(400).json({ message: "Comment must contain at least 2 characters." });
+      return;
+    }
+    post.comments.push({
+      id: `cmt_${crypto.randomBytes(8).toString("hex")}`, authorId: user.id,
+      authorName: `${user.firstName} ${user.lastName}`.trim(), authorRole: user.role,
+      body, createdAt: new Date().toISOString(),
+    });
+    post.comments = post.comments.slice(-100);
+    await saveStore(state);
+    res.status(201).json({ post });
+  });
+
+  app.post("/api/community/posts/:postId/like", rateLimitMutations, async (req, res) => {
+    const state = loadStore();
+    const user = requireRole(req, res, state, ["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT"]);
+    if (!user) return;
+    const records = ((state as StoreState & { communityPosts?: any[] }).communityPosts ?? []);
+    const post = records.find((item) => item.id === req.params.postId);
+    if (!post) {
+      res.status(404).json({ message: "Community post not found." });
+      return;
+    }
+    post.likedByUserIds = Array.isArray(post.likedByUserIds) ? post.likedByUserIds : [];
+    post.likedByUserIds = post.likedByUserIds.includes(user.id)
+      ? post.likedByUserIds.filter((id: string) => id !== user.id)
+      : [...post.likedByUserIds, user.id];
+    await saveStore(state);
+    res.json({ liked: post.likedByUserIds.includes(user.id) });
   });
 
   // Public SEO endpoints must be registered before the SPA fallback below.
