@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import React from "react";
 import { renderToString } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createServer } from "vite";
 
 const SITE_URL = "https://zentrixopportunities.com";
@@ -145,7 +145,14 @@ async function main() {
         React.createElement(
           MemoryRouter,
           { initialEntries: [route.path] },
-          React.createElement(Page),
+          React.createElement(
+            Routes,
+            null,
+            React.createElement(Route, {
+              path: route.path,
+              element: React.createElement(Page),
+            }),
+          ),
         ),
       );
       const markup = renderToString(app);
