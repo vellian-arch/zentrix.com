@@ -149,7 +149,12 @@ async function main() {
             Routes,
             null,
             React.createElement(Route, {
-              path: route.path,
+              path:
+                route.component === "article"
+                  ? "/insights/:slug"
+                  : route.component === "guide"
+                    ? "/technology-talent/:region"
+                    : route.path,
               element: React.createElement(Page),
             }),
           ),
