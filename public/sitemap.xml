@@ -8,4 +8,12 @@
   <url><loc>https://zentrixopportunities.com/about</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>
   <url><loc>https://zentrixopportunities.com/privacy</loc><changefreq>yearly</changefreq><priority>0.2</priority></url>
   <url><loc>https://zentrixopportunities.com/terms</loc><changefreq>yearly</changefreq><priority>0.2</priority></url>
+  <url><loc>https://zentrixopportunities.com/insights</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://zentrixopportunities.com/insights/how-to-hire-a-freelance-developer</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://zentrixopportunities.com/insights/build-a-strong-developer-portfolio</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://zentrixopportunities.com/insights/write-a-clear-technology-project-brief</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://zentrixopportunities.com/insights/prepare-for-remote-software-projects</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://zentrixopportunities.com/technology-talent/kenya</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://zentrixopportunities.com/technology-talent/africa</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://zentrixopportunities.com/technology-talent/global</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
 </urlset>
