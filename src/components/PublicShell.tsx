@@ -18,6 +18,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
     { label: "Companies", to: "/companies" },
     { label: "Projects", to: "/repositories" },
     { label: "Hackathons", to: "/hackathons" },
+    { label: "Insights", to: "/insights" },
   ];
 
   async function handleSignOut() {
@@ -209,6 +210,9 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               </Link>
               <Link to="/hackathons" className="hover:text-[#1C2459]">
                 Hackathons
+              </Link>
+              <Link to="/insights" className="hover:text-[#1C2459]">
+                Insights & guides
               </Link>
               <Link to="/dashboard" className="hover:text-[#1C2459]">
                 Freelancer hub
