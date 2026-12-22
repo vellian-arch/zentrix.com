@@ -138,6 +138,7 @@ interface MarketplaceContextValue {
   addPortfolioItem: (payload: {
     title: string;
     summary: string;
+    coverImageUrl?: string;
     role: string;
     discipline: string;
     stack: string;
@@ -716,6 +717,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const addPortfolioItem = async (payload: {
     title: string;
     summary: string;
+    coverImageUrl?: string;
     role: string;
     discipline: string;
     stack: string;
