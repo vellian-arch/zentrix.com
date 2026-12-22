@@ -4,6 +4,9 @@ import { MarketplaceProvider } from "./context/MarketplaceContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 const HomePage = lazy(() => import("./pages/HomePage"));
+const InsightsPage = lazy(() => import("./pages/InsightsPage").then((module) => ({ default: module.InsightsPage })));
+const InsightArticlePage = lazy(() => import("./pages/InsightsPage"));
+const TalentGuidePage = lazy(() => import("./pages/TalentGuidePage"));
 const JobsPage = lazy(() => import("./pages/JobsPage"));
 const JobDetailPage = lazy(() => import("./pages/JobDetailPage"));
 const CompaniesPage = lazy(() => import("./pages/CompaniesPage"));
@@ -57,6 +60,9 @@ export default function App() {
           <Route path="/companies" element={<CompaniesPage />} />
           <Route path="/repositories" element={<RepositoriesPage />} />
           <Route path="/hackathons" element={<HackathonsPage />} />
+          <Route path="/insights" element={<InsightsPage />} />
+          <Route path="/insights/:slug" element={<InsightArticlePage />} />
+          <Route path="/technology-talent/:region" element={<TalentGuidePage />} />
           <Route path="/network" element={<ProtectedRoute allowedRoles={["FREELANCER", "COMPANY", "INDIVIDUAL_CLIENT", "ADMIN"]}><NetworkHub /></ProtectedRoute>} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
