@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, ExternalLink, Search, Star } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 import { useMarketplace } from "../context/MarketplaceContext";
 import type { CompanyOrganization } from "../shared/types";
@@ -86,6 +87,7 @@ export default function CompaniesPage() {
 
   return (
     <PublicShell>
+      <Seo title="Technology Companies Hiring | ZENTRIX" description="Discover technology organizations, explore their work, and connect with companies looking for independent technology talent on ZENTRIX." path="/companies" />
       {/* Header Banner */}
       <section className="border-b border-[#DCE5F5] bg-white">
         <div className="mx-auto grid max-w-[1440px] items-center gap-10 px-5 py-12 sm:px-8 lg:grid-cols-[1.15fr_0.85fr] lg:px-12">
