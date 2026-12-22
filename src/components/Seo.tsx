@@ -5,11 +5,12 @@ type SeoProps = {
   description: string;
   path: string;
   structuredData?: Record<string, unknown>;
+  indexable?: boolean;
 };
 
 const SITE_URL = "https://zentrixopportunities.com";
 
-export default function Seo({ title, description, path, structuredData }: SeoProps) {
+export default function Seo({ title, description, path, structuredData, indexable = true }: SeoProps) {
   useEffect(() => {
     const canonicalUrl = new URL(path, SITE_URL).toString();
     document.title = title;
@@ -26,7 +27,7 @@ export default function Seo({ title, description, path, structuredData }: SeoPro
     };
 
     setMeta('meta[name="description"]', "content", description);
-    setMeta('meta[name="robots"]', "content", "index,follow,max-image-preview:large");
+    setMeta('meta[name="robots"]', "content", indexable ? "index,follow,max-image-preview:large" : "noindex,nofollow");
     setMeta('meta[property="og:type"]', "content", "website");
     setMeta('meta[property="og:title"]', "content", title);
     setMeta('meta[property="og:description"]', "content", description);
@@ -59,7 +60,7 @@ export default function Seo({ title, description, path, structuredData }: SeoPro
     return () => {
       if (schema?.isConnected) schema.remove();
     };
-  }, [title, description, path, structuredData]);
+  }, [title, description, path, structuredData, indexable]);
 
   return null;
 }
