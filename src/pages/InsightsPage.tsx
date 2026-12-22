@@ -74,7 +74,23 @@ const articles: Article[] = [
       { heading: "Review working software regularly", paragraphs: ["Ask for small demonstrations against agreed requirements. Frequent review helps catch misunderstandings earlier than a single large handover at the end."] },
       { heading: "Plan the handover", paragraphs: ["Agree on repository ownership, deployment instructions, documentation, support expectations, and any outstanding work before closing the project."] }
     ]
-  }
+  },
+  {
+    slug: "find-global-remote-technology-opportunities",
+    title: "How to Find Global Remote Technology Opportunities",
+    description: "A practical guide to finding international software, data, cloud, AI, cybersecurity, and product projects and preparing to work with clients across borders.",
+    category: "Global opportunities",
+    readTime: "6 min read",
+    intro: "Remote technology work can connect clients and independent professionals across countries. The strongest opportunities are easier to identify when you know what work you want, can show evidence of your skills, and understand the expectations of cross-border collaboration.",
+    sections: [
+      { heading: "1. Choose the kind of work you want", paragraphs: ["Narrow your search to a few services such as web development, mobile applications, cloud engineering, data analysis, AI, cybersecurity, or product design. A focused profile helps clients understand where you can contribute."] },
+      { heading: "2. Build evidence that travels", paragraphs: ["Publish concise case studies, working demos, and readable project documentation. Explain your individual contribution, the problem solved, and the outcome. Never share confidential client information or credentials."] },
+      { heading: "3. Search across relevant channels", paragraphs: ["Use specialist talent marketplaces, professional communities, open-source networks, and reputable hackathon or fellowship programs. Check eligibility, location restrictions, compensation, deadlines, and application requirements on the official listing before applying."] },
+      { heading: "4. Prepare for international collaboration", paragraphs: ["Discuss time-zone overlap, communication preferences, language needs, delivery milestones, intellectual property, currency, invoicing, and applicable legal or tax responsibilities before accepting a project."] },
+      { heading: "5. Evaluate opportunities carefully", paragraphs: ["Look for a clear scope, identifiable client or organizer, realistic compensation, documented selection process, and a safe way to communicate. Avoid requests for upfront fees, passwords, or sensitive identity documents outside verified processes."] },
+      { heading: "Explore opportunities on ZENTRIX", paragraphs: ["Browse technology projects, review public developer work, and create a focused profile on ZENTRIX. Availability and eligibility depend on the details of each published opportunity."] }
+    ]
+  },
 ];
 
 function ArticleCard({ article }: { article: Article }) {

@@ -57,6 +57,43 @@ const routes = [
     component: "guide",
   },
   {
+    path: "/insights/find-global-remote-technology-opportunities",
+    title: "How to Find Global Remote Technology Opportunities | ZENTRIX Insights",
+    description: "A practical guide to finding international software, data, cloud, AI, cybersecurity, and product projects and preparing to work with clients across borders.",
+    component: "article",
+    schemaType: "Article",
+  },
+  {
+    path: "/technology-talent/north-america",
+    title: "Remote Technology Projects & Talent in North America | ZENTRIX",
+    description: "Explore remote software, product, data, cloud, and cybersecurity project collaboration across the United States, Canada, and North America.",
+    component: "guide",
+  },
+  {
+    path: "/technology-talent/europe",
+    title: "Remote Technology Projects & Talent in Europe | ZENTRIX",
+    description: "Discover remote software development, product design, data, cloud, and cybersecurity project collaboration across Europe.",
+    component: "guide",
+  },
+  {
+    path: "/technology-talent/asia-pacific",
+    title: "Remote Technology Projects & Talent in Asia-Pacific | ZENTRIX",
+    description: "Connect with technology professionals and clients for software, AI, cloud, data, and digital product projects across Asia-Pacific.",
+    component: "guide",
+  },
+  {
+    path: "/technology-talent/latin-america",
+    title: "Remote Technology Projects & Talent in Latin America | ZENTRIX",
+    description: "Explore remote software, design, data, cloud, and digital product collaboration opportunities across Latin America.",
+    component: "guide",
+  },
+  {
+    path: "/technology-talent/middle-east",
+    title: "Remote Technology Projects & Talent in the Middle East | ZENTRIX",
+    description: "Discover cross-border technology project collaboration in the Middle East, including software, cloud, data, cybersecurity, and product design.",
+    component: "guide",
+  },
+  {
     path: "/technology-talent/global",
     title: "Global Technology Freelance Projects & Talent | ZENTRIX",
     description: "Connect with independent technology professionals and clients for software development, product design, data, AI, cloud, and cybersecurity projects around the world.",

@@ -38,7 +38,67 @@ const guides = {
       ["Agree on delivery expectations", "Record the scope, deliverables, review criteria, schedule, and change process. For international work, clarify currency, applicable taxes, payment-provider availability, and contractual responsibilities with appropriate professional advice."],
       ["Make collaboration visible", "Use shared documentation, regular progress demonstrations, secure account access, and a documented handover. These practices reduce ambiguity when a project team is distributed."]
     ]
-  }
+  },
+  "north-america": {
+    title: "Remote Technology Projects & Talent in North America | ZENTRIX",
+    description: "Explore remote software, product, data, cloud, and cybersecurity project collaboration across the United States, Canada, and North America.",
+    eyebrow: "North America",
+    heading: "Connect with technology professionals across North America.",
+    intro: "North American businesses and independent professionals can collaborate across cities, states, provinces, and borders. Clear scopes and documented delivery expectations help distributed teams work effectively.",
+    sections: [
+      ["For businesses hiring remotely", "Define the business outcome, technical requirements, budget range, ownership expectations, and acceptance criteria. For cross-border engagements, confirm applicable contracting, tax, privacy, and procurement requirements with qualified advisers."],
+      ["For independent professionals", "Show relevant case studies, explain your contribution, and state your availability and preferred collaboration hours. Make demos and repository documentation easy for clients to review."],
+      ["Coordinate across time zones", "Agree on core overlap hours, asynchronous updates, response expectations, and regular demonstrations. Keep decisions and scope changes in a shared written record."]
+    ]
+  },
+  europe: {
+    title: "Remote Technology Projects & Talent in Europe | ZENTRIX",
+    description: "Discover remote software development, product design, data, cloud, and cybersecurity project collaboration across Europe.",
+    eyebrow: "Europe",
+    heading: "Build cross-border technology partnerships across Europe.",
+    intro: "European technology projects often involve teams working across multiple languages, markets, and time zones. Transparent requirements and thoughtful communication help clients and professionals collaborate across borders.",
+    sections: [
+      ["Plan for market and language needs", "Describe the intended users, supported languages, accessibility expectations, and regional requirements. Identify who will provide translations, local content, and product review."],
+      ["Discuss data and contractual responsibilities", "Before work begins, clarify data access, security responsibilities, intellectual property, invoicing, and applicable privacy obligations. Seek qualified advice for jurisdiction-specific questions."],
+      ["Make distributed delivery predictable", "Use milestone-based demonstrations, written decisions, secure access, and clear handover documentation. Agree on working hours and holidays across participating countries."]
+    ]
+  },
+  "asia-pacific": {
+    title: "Remote Technology Projects & Talent in Asia-Pacific | ZENTRIX",
+    description: "Connect with technology professionals and clients for software, AI, cloud, data, and digital product projects across Asia-Pacific.",
+    eyebrow: "Asia-Pacific",
+    heading: "Discover technology collaboration across Asia-Pacific.",
+    intro: "Asia-Pacific spans diverse technology markets, languages, and working hours. Remote projects are easier to coordinate when teams make requirements, responsibilities, and progress visible.",
+    sections: [
+      ["Set clear project context", "Explain the users, business goals, required features, integrations, budget, and delivery window. Identify language, localization, connectivity, and regional operating requirements early."],
+      ["Work effectively across time zones", "Agree on a practical overlap window and use asynchronous updates for everything else. Record decisions, blockers, and next steps so work can continue between meetings."],
+      ["Review work in manageable stages", "Break delivery into demonstrable milestones. Confirm acceptance criteria, testing responsibilities, access permissions, and handover materials before the project starts."]
+    ]
+  },
+  "latin-america": {
+    title: "Remote Technology Projects & Talent in Latin America | ZENTRIX",
+    description: "Explore remote software, design, data, cloud, and digital product collaboration opportunities across Latin America.",
+    eyebrow: "Latin America",
+    heading: "Connect technology talent and projects across Latin America.",
+    intro: "Clients and independent professionals across Latin America can work with regional and international partners. Strong project briefs and transparent communication support successful distributed delivery.",
+    sections: [
+      ["Clarify language and user needs", "State whether project communication, product content, and support are needed in Spanish, Portuguese, or other languages. Identify the target markets and localization requirements."],
+      ["Agree on commercial details", "Discuss budget currency, invoicing, payment availability, contract terms, intellectual property, and tax responsibilities before work begins. Confirm local requirements with qualified advisers."],
+      ["Build trust through visible progress", "Share portfolio evidence, document technical decisions, demonstrate working increments, and agree on response times and review cycles."]
+    ]
+  },
+  "middle-east": {
+    title: "Remote Technology Projects & Talent in the Middle East | ZENTRIX",
+    description: "Discover cross-border technology project collaboration in the Middle East, including software, cloud, data, cybersecurity, and product design.",
+    eyebrow: "Middle East",
+    heading: "Build technology partnerships across the Middle East.",
+    intro: "The Middle East includes varied technology ecosystems, languages, business practices, and regulatory environments. Clear expectations help clients and independent professionals assess project fit and collaborate responsibly.",
+    sections: [
+      ["Account for local product requirements", "Discuss language and right-to-left interface needs, accessibility, target markets, hosting expectations, and any sector-specific requirements relevant to the project."],
+      ["Confirm cross-border working arrangements", "Agree on the contracting entity, currency, invoicing, payment availability, intellectual property, and data handling. Obtain local professional advice where needed."],
+      ["Coordinate delivery transparently", "Set clear milestones, communication channels, review responsibilities, and handover requirements. Document decisions so teams working across countries can stay aligned."]
+    ]
+  },
 } as const;
 
 export default function TalentGuidePage() {
