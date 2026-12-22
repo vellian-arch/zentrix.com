@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bookmark, CheckCircle2, Search } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 import { useMarketplace } from "../context/MarketplaceContext";
 
@@ -73,6 +74,7 @@ export default function JobsPage() {
 
   return (
     <PublicShell>
+      <Seo title="Technology Jobs & Freelance Projects | ZENTRIX" description="Browse software engineering, product design, data, AI, cloud, and cybersecurity freelance opportunities and technology projects on ZENTRIX." path="/jobs" />
       <section className="border-b border-[#DCE5F5] bg-white">
         <div className="mx-auto max-w-[1440px] px-5 py-12 sm:px-8 lg:px-12">
           <div className="grid items-center gap-8 lg:grid-cols-[1.2fr_0.8fr]">
