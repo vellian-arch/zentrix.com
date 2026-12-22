@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Bookmark, CheckCircle2 } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import { useMarketplace } from "../context/MarketplaceContext";
 
 export default function JobDetailPage() {
@@ -21,6 +22,11 @@ export default function JobDetailPage() {
     : undefined;
 
   const [proposedRate, setProposedRate] = useState("5000");
+  const jobIsPublic = Boolean(job && job.status === "PUBLISHED");
+  const seoTitle = jobIsPublic ? `${job!.title} | Technology Project on ZENTRIX` : "Technology Opportunity | ZENTRIX";
+  const seoDescription = jobIsPublic
+    ? `Explore the ${job!.title} opportunity on ZENTRIX. Review the project details, required skills, budget, and application information.`
+    : "Explore technology freelance projects and opportunities on ZENTRIX.";
   const [estimatedDays, setEstimatedDays] = useState("21");
   const [coverNote, setCoverNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -37,6 +43,7 @@ export default function JobDetailPage() {
   if (loading && !data) {
     return (
       <PublicShell>
+        <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={jobIsPublic} />
         <div className="mx-auto max-w-[1200px] px-5 py-16 sm:px-8">
           <div className="h-64 animate-pulse rounded-2xl border border-[#DCE5F5] bg-white" />
         </div>
@@ -47,6 +54,7 @@ export default function JobDetailPage() {
   if (!job) {
     return (
       <PublicShell>
+        <Seo title="Opportunity not found | ZENTRIX" description="This technology opportunity is unavailable." path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={false} />
         <div className="mx-auto max-w-3xl px-5 py-20 text-center">
           <h1 className="font-display text-2xl font-bold text-[#1C2459]">
             Opportunity not found
@@ -90,6 +98,7 @@ export default function JobDetailPage() {
 
   return (
     <PublicShell>
+      <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={jobIsPublic} />
       <div className="mx-auto max-w-[1200px] px-5 py-10 sm:px-8">
         <Link
           to="/jobs"

@@ -1,10 +1,12 @@
 import { Link } from "react-router-dom";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 
 export function AboutPage() {
   return (
     <PublicShell>
+      <Seo title="About ZENTRIX | Technology Talent Marketplace" description="Learn how ZENTRIX connects independent technology professionals, companies, and individual clients through project opportunities and developer portfolios." path="/about" />
       <div className="mx-auto max-w-5xl px-5 py-16 sm:px-8">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6757C8]">
           About ZENTRIX
@@ -60,6 +62,7 @@ export function AboutPage() {
 export function PrivacyPage() {
   return (
     <PublicShell>
+      <Seo title="Privacy Policy | ZENTRIX" description="Read the ZENTRIX privacy policy and learn how information is handled when using the technology talent marketplace." path="/privacy" />
       <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6757C8]">
           Legal & Compliance
@@ -86,6 +89,7 @@ export function PrivacyPage() {
 export function TermsPage() {
   return (
     <PublicShell>
+      <Seo title="Terms of Service | ZENTRIX" description="Review the terms governing use of ZENTRIX technology talent marketplace services." path="/terms" />
       <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6757C8]">
           Legal & Compliance
