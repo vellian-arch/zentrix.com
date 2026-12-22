@@ -74,7 +74,7 @@ const articles: Article[] = [
       { heading: "Review working software regularly", paragraphs: ["Ask for small demonstrations against agreed requirements. Frequent review helps catch misunderstandings earlier than a single large handover at the end."] },
       { heading: "Plan the handover", paragraphs: ["Agree on repository ownership, deployment instructions, documentation, support expectations, and any outstanding work before closing the project."] }
     ]
-  }
+  },
   {
     slug: "find-global-remote-technology-opportunities",
     title: "How to Find Global Remote Technology Opportunities",
