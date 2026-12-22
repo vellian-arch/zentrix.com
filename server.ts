@@ -5520,7 +5520,7 @@ async function startServer() {
     const freelancer = requireRole(req, res, state, ["FREELANCER"]);
     if (!freelancer) return;
     const profile = getFreelancerProfile(state, freelancer.id);
-    const { title, summary, role, discipline, stack, repositoryUrl, liveUrl, metrics } =
+    const { title, summary, role, discipline, stack, repositoryUrl, liveUrl, coverImageUrl, metrics } =
       req.body as {
         title?: string;
         summary?: string;
@@ -5529,6 +5529,7 @@ async function startServer() {
         stack?: string | string[];
         repositoryUrl?: string;
         liveUrl?: string;
+        coverImageUrl?: string;
         metrics?: string;
       };
     const cleanTitle = cleanText(title, 180);
@@ -5545,6 +5546,10 @@ async function startServer() {
       res.status(400).json({ message: "Live URL must be a valid public http/https link." });
       return;
     }
+    if (coverImageUrl?.trim() && !isSafeHttpUrl(coverImageUrl)) {
+      res.status(400).json({ message: "Project cover image must be a valid public http/https link." });
+      return;
+    }
     const rawStack = Array.isArray(stack)
       ? stack
       : String(stack || "TypeScript, React").split(",");
@@ -5557,6 +5562,7 @@ async function startServer() {
       id: `port_${crypto.randomBytes(4).toString("hex")}`,
       title: cleanTitle,
       summary: cleanSummary,
+      coverImageUrl: coverImageUrl?.trim() || undefined,
       role: cleanText(role, 80) || "Lead Engineer",
       discipline: cleanText(discipline, 80) || "Full-Stack Engineering",
       stack: cleanedStack.length > 0 ? cleanedStack : ["TypeScript"],

@@ -75,6 +75,8 @@ export default function FreelancerWorkspace() {
   const [portDiscipline, setPortDiscipline] = useState("Full-Stack Engineering");
   const [portStack, setPortStack] = useState("TypeScript, React, Node.js");
   const [portRepo, setPortRepo] = useState("");
+  const [portLiveUrl, setPortLiveUrl] = useState("");
+  const [portCoverImage, setPortCoverImage] = useState("");
   const [portMetrics, setPortMetrics] = useState("");
 
   const [deliveryMessages, setDeliveryMessages] = useState<Record<string, string>>({});
@@ -183,15 +185,19 @@ export default function FreelancerWorkspace() {
       await addPortfolioItem({
         title: portTitle,
         summary: portSummary,
+        coverImageUrl: portCoverImage,
         role: portRole,
         discipline: portDiscipline,
         stack: portStack,
         repositoryUrl: portRepo,
+        liveUrl: portLiveUrl,
         metrics: portMetrics,
       });
       setPortTitle("");
       setPortSummary("");
       setPortRepo("");
+      setPortLiveUrl("");
+      setPortCoverImage("");
       setPortMetrics("");
       setNotice("Portfolio build published to /repositories.");
     } catch (err) {
@@ -642,9 +648,26 @@ export default function FreelancerWorkspace() {
               type="url"
               value={portRepo}
               onChange={(e) => setPortRepo(e.target.value)}
-              placeholder="https://github.com/..."
+              placeholder="GitHub repository URL (https://github.com/...)"
               className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
             />
+            <input
+              type="url"
+              value={portLiveUrl}
+              onChange={(e) => setPortLiveUrl(e.target.value)}
+              placeholder="Live demo URL (optional)"
+              className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+            />
+            <input
+              type="url"
+              value={portCoverImage}
+              onChange={(e) => setPortCoverImage(e.target.value)}
+              placeholder="Project cover image URL (optional, HTTPS)"
+              className="h-10 w-full rounded-lg border border-[#DCE5F5] px-3 text-sm"
+            />
+            {portCoverImage.trim() && safeExternalHref(portCoverImage) && (
+              <SafeImage src={portCoverImage} alt="Project cover preview" className="h-36 w-full rounded-lg border border-[#DCE5F5] object-cover" />
+            )}
             <input
               type="text"
               value={portMetrics}
@@ -685,19 +708,15 @@ export default function FreelancerWorkspace() {
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
+                {item.coverImageUrl && safeExternalHref(item.coverImageUrl) && (
+                  <SafeImage src={item.coverImageUrl} alt={`${item.title} project cover`} className="mt-4 h-36 w-full rounded-lg border border-[#DCE5F5] object-cover" />
+                )}
                 <p className="mt-2 text-sm text-[#59617F]">{item.summary}</p>
                 <p className="mt-3 text-xs text-[#59617F]">{item.stack.join(" · ")}</p>
-                {safeExternalHref(item.repositoryUrl) && (
-                  <a
-                    href={safeExternalHref(item.repositoryUrl)!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#6757C8] hover:underline"
-                  >
-                    <span>Source repository</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
+                <div className="mt-3 flex flex-wrap gap-4">
+                  {safeExternalHref(item.repositoryUrl) && <a href={safeExternalHref(item.repositoryUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[#6757C8] hover:underline"><span>Source repository</span><ExternalLink className="h-3.5 w-3.5" /></a>}
+                  {safeExternalHref(item.liveUrl) && <a href={safeExternalHref(item.liveUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[#6757C8] hover:underline"><span>Live demo</span><ExternalLink className="h-3.5 w-3.5" /></a>}
+                </div>
               </div>
             ))}
           </div>

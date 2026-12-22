@@ -31,6 +31,8 @@ export interface PortfolioItem {
   id: string;
   title: string;
   summary: string;
+  /** Optional public project cover image URL. */
+  coverImageUrl?: string;
   role: string;
   discipline: string;
   stack: string[];
