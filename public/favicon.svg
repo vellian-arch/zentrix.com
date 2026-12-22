@@ -1,21 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <defs>
-    <linearGradient id="zentrix-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1C2459" />
-      <stop offset="100%" stop-color="#121940" />
-    </linearGradient>
-    <linearGradient id="zentrix-spectrum" x1="10" y1="0" x2="54" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF7138" />
-      <stop offset="52%" stop-color="#D8F04A" />
-      <stop offset="100%" stop-color="#6757C8" />
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#zentrix-bg)" />
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#6757C8" stroke-opacity="0.45" stroke-width="1.5" />
-  <rect x="14" y="9" width="36" height="2.5" rx="1.25" fill="url(#zentrix-spectrum)" />
-  <path
-    d="M14.5 18 H42.5 V24.5 L23.5 41.5 H37 V48 H14.5 V41.5 L33.5 24.5 H14.5 Z"
-    fill="#D8F04A"
-  />
-  <rect x="40.5" y="39" width="9" height="9" rx="2.25" fill="#FF7138" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" rx="150" fill="#FFFFFF"/>
+  <path d="M205 345 335 205 H785 L880 345 650 615 H500 L700 385 H205 Z" fill="#082D45"/>
+  <path d="M300 430 H495 L320 675 H625 L735 555 H875 L690 805 H255 L175 675 Z" fill="#FFD21F"/>
 </svg>
