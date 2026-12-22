@@ -15,6 +15,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
 
   const navItems = [
     { label: "Opportunities", to: "/jobs" },
+    { label: "Global talent", to: "/technology-talent/global" },
     { label: "Companies", to: "/companies" },
     { label: "Projects", to: "/repositories" },
     { label: "Hackathons", to: "/hackathons" },
@@ -172,7 +173,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
       <main className="flex-1">{children}</main>
 
       <footer className="border-t border-[#DCE5F5] bg-white">
-        <div className="mx-auto grid max-w-[1440px] gap-10 px-5 py-12 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr_1fr] lg:px-12">
+        <div className="mx-auto grid max-w-[1440px] gap-10 px-5 py-12 sm:px-8 md:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr_1fr] lg:px-12">
           <div>
             <Link
               to="/"
@@ -216,6 +217,37 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               </Link>
               <Link to="/dashboard" className="hover:text-[#1C2459]">
                 Freelancer hub
+              </Link>
+            </div>
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold tracking-wider text-[#1C2459]">
+              Global talent
+            </h3>
+            <div className="mt-4 flex flex-col gap-3 text-sm text-[#59617F]">
+              <Link to="/technology-talent/global" className="hover:text-[#1C2459]">
+                Global technology talent
+              </Link>
+              <Link to="/technology-talent/north-america" className="hover:text-[#1C2459]">
+                North America
+              </Link>
+              <Link to="/technology-talent/europe" className="hover:text-[#1C2459]">
+                Europe
+              </Link>
+              <Link to="/technology-talent/asia-pacific" className="hover:text-[#1C2459]">
+                Asia-Pacific
+              </Link>
+              <Link to="/technology-talent/latin-america" className="hover:text-[#1C2459]">
+                Latin America
+              </Link>
+              <Link to="/technology-talent/middle-east" className="hover:text-[#1C2459]">
+                Middle East
+              </Link>
+              <Link to="/technology-talent/africa" className="hover:text-[#1C2459]">
+                Africa
+              </Link>
+              <Link to="/technology-talent/kenya" className="hover:text-[#1C2459]">
+                Kenya
               </Link>
             </div>
           </div>
