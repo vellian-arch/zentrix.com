@@ -55,6 +55,7 @@ export default function JobDetailPage() {
   if (!job) {
     return (
       <PublicShell>
+        <Seo title="Opportunity not found | ZENTRIX" description="This technology opportunity is unavailable." path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={false} />
         <div className="mx-auto max-w-3xl px-5 py-20 text-center">
           <h1 className="font-display text-2xl font-bold text-[#1C2459]">
             Opportunity not found
@@ -98,6 +99,7 @@ export default function JobDetailPage() {
 
   return (
     <PublicShell>
+      <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={jobIsPublic} />
       <div className="mx-auto max-w-[1200px] px-5 py-10 sm:px-8">
         <Link
           to="/jobs"
