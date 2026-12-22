@@ -38,8 +38,8 @@ const guides = {
       ["Agree on delivery expectations", "Record the scope, deliverables, review criteria, schedule, and change process. For international work, clarify currency, applicable taxes, payment-provider availability, and contractual responsibilities with appropriate professional advice."],
       ["Make collaboration visible", "Use shared documentation, regular progress demonstrations, secure account access, and a documented handover. These practices reduce ambiguity when a project team is distributed."]
     ]
-  }
-  north-america: {
+  },
+  "north-america": {
     title: "Remote Technology Projects & Talent in North America | ZENTRIX",
     description: "Explore remote software, product, data, cloud, and cybersecurity project collaboration across the United States, Canada, and North America.",
     eyebrow: "North America",
@@ -63,7 +63,7 @@ const guides = {
       ["Make distributed delivery predictable", "Use milestone-based demonstrations, written decisions, secure access, and clear handover documentation. Agree on working hours and holidays across participating countries."]
     ]
   },
-  asia-pacific: {
+  "asia-pacific": {
     title: "Remote Technology Projects & Talent in Asia-Pacific | ZENTRIX",
     description: "Connect with technology professionals and clients for software, AI, cloud, data, and digital product projects across Asia-Pacific.",
     eyebrow: "Asia-Pacific",
