@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, ArrowUpRight, CheckCircle2, Search, Star } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 import { useMarketplace } from "../context/MarketplaceContext";
 
@@ -61,6 +62,18 @@ export default function HomePage() {
 
   return (
     <PublicShell>
+      <Seo
+        title="ZENTRIX | Hire Technology Freelancers & Find Tech Projects"
+        description="Discover technology freelance opportunities, connect with skilled independent developers, explore engineering portfolios, and take part in technology hackathons on ZENTRIX."
+        path="/"
+        structuredData={{
+          "@context": "https://schema.org",
+          "@graph": [
+            { "@type": "Organization", name: "ZENTRIX", url: "https://zentrixopportunities.com/", logo: "https://zentrixopportunities.com/favicon-192.png", description: "A global technology talent marketplace connecting clients, companies, and independent technology professionals." },
+            { "@type": "WebSite", name: "ZENTRIX", url: "https://zentrixopportunities.com/", potentialAction: { "@type": "SearchAction", target: "https://zentrixopportunities.com/jobs?search={search_term_string}", "query-input": "required name=search_term_string" } }
+          ]
+        }}
+      />
       {/* Hero Section */}
       <section className="zentrix-grid-bg border-b border-[#DCE5F5] bg-white">
         <div className="mx-auto grid max-w-[1440px] items-stretch gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[1.04fr_0.96fr] lg:gap-12 lg:px-12 lg:py-20">
