@@ -43,8 +43,7 @@ export default function JobDetailPage() {
   if (loading && !data) {
     return (
       <PublicShell>
-      <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} />
-        <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} />
+        <Seo title={seoTitle} description={seoDescription} path={`/jobs/${encodeURIComponent(jobId ?? "")}`} indexable={jobIsPublic} />
         <div className="mx-auto max-w-[1200px] px-5 py-16 sm:px-8">
           <div className="h-64 animate-pulse rounded-2xl border border-[#DCE5F5] bg-white" />
         </div>
