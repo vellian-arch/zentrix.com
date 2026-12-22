@@ -18,6 +18,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
     { label: "Companies", to: "/companies" },
     { label: "Projects", to: "/repositories" },
     { label: "Hackathons", to: "/hackathons" },
+    { label: "Insights", to: "/insights" },
   ];
 
   async function handleSignOut() {
