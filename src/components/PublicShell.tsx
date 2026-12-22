@@ -37,9 +37,9 @@ export default function PublicShell({ children }: { children: React.ReactNode })
         <div className="mx-auto flex h-[68px] max-w-[1440px] items-center justify-between gap-8 px-5 sm:px-8 lg:px-12">
           <Link
             to="/"
-            className="font-display text-xl font-extrabold tracking-tight text-[#1C2459] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 font-display text-xl font-extrabold tracking-tight text-[#1C2459] whitespace-nowrap shrink-0"
           >
-            ZENTRIX<span className="text-[#FF7138]">.</span>
+            <img src="/favicon.svg" alt="" aria-hidden="true" className="h-8 w-8 shrink-0 object-contain" /><span>ZENTRIX</span>
           </Link>
 
           <nav
@@ -175,9 +175,9 @@ export default function PublicShell({ children }: { children: React.ReactNode })
           <div>
             <Link
               to="/"
-              className="font-display text-xl font-extrabold tracking-tight text-[#1C2459]"
+              className="inline-flex items-center gap-2 font-display text-xl font-extrabold tracking-tight text-[#1C2459]"
             >
-              ZENTRIX<span className="text-[#FF7138]">.</span>
+              <img src="/favicon.svg" alt="" aria-hidden="true" className="h-8 w-8 shrink-0 object-contain" /><span>ZENTRIX</span>
             </Link>
             <p className="mt-3 max-w-xs text-sm leading-6 text-[#59617F]">
               Technology work, thoughtfully connected through verified talent, transparent 40/60 milestones, and clear delivery review.

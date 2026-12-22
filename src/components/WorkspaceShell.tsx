@@ -69,9 +69,9 @@ export default function WorkspaceShell({
         <div className="flex h-[68px] items-center justify-between border-b border-[#DCE5F5] px-6">
           <Link
             to="/"
-            className="font-display text-xl font-extrabold tracking-tight text-[#1C2459]"
+            className="inline-flex items-center gap-2 font-display text-xl font-extrabold tracking-tight text-[#1C2459]"
           >
-            ZENTRIX<span className="text-[#FF7138]">.</span>
+            <img src="/favicon.svg" alt="" aria-hidden="true" className="h-8 w-8 shrink-0 object-contain" /><span>ZENTRIX</span>
           </Link>
         </div>
 
@@ -191,9 +191,9 @@ export default function WorkspaceShell({
             <div className="flex min-w-0 items-center gap-4">
               <Link
                 to="/"
-                className="font-display text-lg font-extrabold tracking-tight text-[#1C2459] lg:hidden"
+                className="inline-flex items-center gap-2 font-display text-lg font-extrabold tracking-tight text-[#1C2459] lg:hidden"
               >
-                ZENTRIX<span className="text-[#FF7138]">.</span>
+                <img src="/favicon.svg" alt="" aria-hidden="true" className="h-8 w-8 shrink-0 object-contain" /><span>ZENTRIX</span>
               </Link>
               <span className="truncate text-sm font-medium text-[#59617F]">
                 {workspace} / <span className="text-[#1C2459]">{breadcrumb}</span>
