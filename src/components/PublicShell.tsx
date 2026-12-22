@@ -72,7 +72,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
             {currentUser ? (
               <>
                 <span className="hidden text-xs font-medium text-[#59617F] lg:inline">
-                  {currentUser.firstName} {currentUser.lastName}
+                  {currentUser.firstName}{currentUser.lastName && currentUser.lastName.toLowerCase() !== "administrator" ? ` ${currentUser.lastName}` : ""}
                 </span>
                 <Link
                   to={workspacePath}
