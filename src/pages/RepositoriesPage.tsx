@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ExternalLink, GitBranch, Search, Star } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 import { useMarketplace } from "../context/MarketplaceContext";
 import { safeExternalHref } from "../utils/url";
@@ -48,6 +49,7 @@ export default function RepositoriesPage() {
 
   return (
     <PublicShell>
+      <Seo title="Developer Portfolios & Engineering Projects | ZENTRIX" description="Explore developer portfolios, software projects, engineering case studies, and technology skills shared by independent professionals on ZENTRIX." path="/repositories" />
       {/* Top Showcase Banner */}
       <section className="border-b border-[#DCE5F5] bg-white">
         <div className="mx-auto grid max-w-[1440px] items-center gap-10 px-5 py-12 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:px-12">
