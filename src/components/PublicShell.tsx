@@ -211,6 +211,9 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               <Link to="/hackathons" className="hover:text-[#1C2459]">
                 Hackathons
               </Link>
+              <Link to="/insights" className="hover:text-[#1C2459]">
+                Insights & guides
+              </Link>
               <Link to="/dashboard" className="hover:text-[#1C2459]">
                 Freelancer hub
               </Link>
