@@ -11,6 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import PublicShell from "../components/PublicShell";
+import Seo from "../components/Seo";
 import SafeImage from "../components/SafeImage";
 import { useMarketplace } from "../context/MarketplaceContext";
 import type { HackathonEvent } from "../shared/types";
@@ -93,6 +94,7 @@ export default function HackathonsPage() {
 
   return (
     <PublicShell>
+      <Seo title="Technology Hackathons & Build Challenges | ZENTRIX" description="Discover technology hackathons, collaborative engineering challenges, and opportunities to build practical solutions with developers on ZENTRIX." path="/hackathons" />
       {/* Featured Sprint Header */}
       <section className="border-b border-[#DCE5F5] bg-white">
         <div className="mx-auto grid max-w-[1440px] items-center gap-10 px-5 py-12 sm:px-8 lg:grid-cols-[1.08fr_0.92fr] lg:px-12">
